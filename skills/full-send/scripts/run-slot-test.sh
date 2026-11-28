@@ -261,7 +261,35 @@ case_protected_orphan() {
 		printf 'the protected owner could not clear its lock\n' >&2
 		return 1
 	fi
+	mkdir -p "$work/d/one/.protected" "$work/d/one/5"
+	printf '5\n' >"$work/d/one/.protected/issue"
+	"$run_slot" release d/one 5
+	if [ -d "$work/d/one/.protected" ]; then
+		printf 'an interrupted protected acquisition left an unclearable lock\n' >&2
+		return 1
+	fi
 	printf 'ok: an interrupted protected acquisition is recoverable and owned\n'
+}
+
+case_release_foreign_ref() {
+	mkdir -p "$work/a/one/7" "$work/b/one/10" "$work/.machine/1" "$work/.machine/2"
+	printf 'a/one\n' >"$work/.machine/1/repo"
+	printf '7\n' >"$work/.machine/1/issue"
+	printf 'b/one\n' >"$work/.machine/2/repo"
+	printf '10\n' >"$work/.machine/2/issue"
+	printf '2\n' >"$work/a/one/7/machine"
+	printf '7\n' >"$work/a/one/7/issue"
+	printf '2\n' >"$work/b/one/10/machine"
+	printf '10\n' >"$work/b/one/10/issue"
+	"$run_slot" release a/one 7
+	if [ ! -d "$work/.machine/2" ]; then
+		printf 'release freed a machine slot owned by another Run\n' >&2
+		return 1
+	fi
+	"$run_slot" acquire c/one 11 >/dev/null
+	check_count 2
+	refused "2 Runs already active on this machine" "$run_slot" acquire d/one 12
+	printf 'ok: release does not free a machine slot owned by another Run\n'
 }
 
 case_traversal() {
@@ -452,6 +480,7 @@ legacy_partial) run_case case_legacy_partial ;;
 legacy_conflict) run_case case_legacy_conflict ;;
 legacy_upper) run_case case_legacy_upper ;;
 protected_orphan) run_case case_protected_orphan ;;
+release_foreign_ref) run_case case_release_foreign_ref ;;
 traversal) run_case case_traversal ;;
 permission) run_case case_permission ;;
 concurrent) run_case case_concurrent ;;
@@ -475,6 +504,7 @@ all)
 	run_case case_legacy_conflict
 	run_case case_legacy_upper
 	run_case case_protected_orphan
+	run_case case_release_foreign_ref
 	run_case case_traversal
 	run_case case_permission
 	run_case case_concurrent

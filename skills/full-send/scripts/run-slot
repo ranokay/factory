@@ -222,10 +222,12 @@ release_machine() {
   slot=$3
   if [ -f "$slot/machine" ]; then
     candidate=$(cat "$slot/machine")
-    if [ -d "$machine_root/$candidate" ]; then
+    if [ -d "$machine_root/$candidate" ] &&
+      [ -f "$machine_root/$candidate/repo" ] && [ "$(cat "$machine_root/$candidate/repo")" = "$repo" ] &&
+      [ -f "$machine_root/$candidate/issue" ] && [ "$(cat "$machine_root/$candidate/issue")" = "$issue" ]; then
       remove_machine_slot "$machine_root/$candidate"
+      return 0
     fi
-    return 0
   fi
   for candidate in "$machine_root"/*; do
     [ -f "$candidate/repo" ] || continue
@@ -360,7 +362,14 @@ release() {
   repo_dir=$(dirname "$slot")
   marker=$repo_dir/.protected
   if [ -f "$marker/issue" ] && [ "$(cat "$marker/issue")" = "$issue" ]; then
+    clear=0
     if [ ! -d "$slot" ] || [ -f "$slot/protected" ]; then
+      clear=1
+    fi
+    if [ -d "$slot" ] && [ ! -f "$slot/machine" ] && [ ! -f "$slot/issue" ]; then
+      clear=1
+    fi
+    if [ "$clear" -eq 1 ]; then
       release_protected_lock "$marker" "$repo"
     fi
   fi

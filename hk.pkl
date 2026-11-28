@@ -755,6 +755,11 @@ steps {
             env { ["RUN_SLOT_CASE"] = "protected_orphan" }
             expect { code = 0 }
           }
+          ["release does not free a machine slot owned by another Run"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "release_foreign_ref" }
+            expect { code = 0 }
+          }
           ["a traversal is refused"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "traversal" }
