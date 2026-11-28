@@ -40,7 +40,7 @@ Run the script beside this file, `<this skill's directory>/scripts/run-slot`:
 
 Pass `--protected` only for a Protected issue, as defined in Terms. This is a scheduling signal, not file-overlap prediction: never read files or diffs to guess which issues will collide, and never refuse two ordinary Runs in one repo. A PR fork that adds `protected` mid-Run does not re-acquire — the fork owns the Protected Surface approval path, and you only record the thread and release the slot on merge or park.
 
-A refusal naming free disk and `mise run gc` is machine-wide: stop launching and go to step 5 with that reason.
+A refusal naming free disk and `mise run gc` is machine-wide: stop launching; with an issue still in flight, end your turn and let its notice wake step 3. When none is in flight, go to step 5 with that reason.
 
 Take the slot before claiming the issue. Record the Supervisor's thread after the launch, and replace it when a notice names a fork. Release the slot when the issue merges or parks.
 

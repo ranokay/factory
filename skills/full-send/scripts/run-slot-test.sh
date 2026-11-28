@@ -152,13 +152,21 @@ case_legacy_partial() {
 	printf '7\n' >"$work/a/one/issue"
 	printf 'thread-7\n' >"$work/a/one/thread"
 	"$run_slot" list >/dev/null
-	if [ "$(cat "$work/a/one/7/thread")" != thread-7 ] || [ "$(cat "$work/a/one/7/machine")" != 1 ]; then
+	if [ "$(cat "$work/a/one/7/thread")" != thread-7 ] || [ ! -f "$work/a/one/7/issue" ]; then
 		printf 'a partially migrated slot lost its metadata\n' >&2
+		return 1
+	fi
+	if [ -f "$work/a/one/7/machine" ]; then
+		printf 'a partially migrated slot kept a machine reference with no machine slot\n' >&2
 		return 1
 	fi
 	expect_slot a/one/7 7 thread-7
 	check_count 1
-	printf 'ok: a partial migration finishes instead of deleting metadata\n'
+	"$run_slot" acquire a/two 8 >/dev/null
+	"$run_slot" acquire a/three 9 >/dev/null
+	check_count 3
+	refused "2 Runs already active on this machine" "$run_slot" acquire a/four 10
+	printf 'ok: a partial migration finishes and keeps the machine cap\n'
 }
 
 case_protected_orphan() {

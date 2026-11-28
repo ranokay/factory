@@ -735,7 +735,7 @@ steps {
             env { ["RUN_SLOT_CASE"] = "legacy_orphan" }
             expect { code = 0 }
           }
-          ["a partial migration finishes instead of deleting metadata"] {
+          ["a partial migration finishes and keeps the machine cap"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "legacy_partial" }
             expect { code = 0 }
