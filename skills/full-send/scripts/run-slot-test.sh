@@ -6,9 +6,11 @@ run_slot=$script_dir/run-slot
 
 case_two() {
 	"$run_slot" acquire a/one 1 >/dev/null
-	"$run_slot" acquire a/two 2 >/dev/null
+	"$run_slot" acquire a/one 2 >/dev/null
 	check_count 2
-	printf 'ok: two slots succeed\n'
+	expect_slot a/one/1 1 -
+	expect_slot a/one/2 2 -
+	printf 'ok: two Runs in one repo succeed\n'
 }
 
 case_third() {
@@ -16,28 +18,69 @@ case_third() {
 	"$run_slot" acquire a/two 2 >/dev/null
 	refused "2 Runs already active on this machine" "$run_slot" acquire a/three 3
 	check_count 2
-	printf 'ok: a third repo is refused\n'
+	printf 'ok: a third Run is refused by the machine cap\n'
 }
 
-case_same() {
+case_protected() {
+	"$run_slot" acquire --protected a/one 1 >/dev/null
+	"$run_slot" acquire a/one 2 >/dev/null
+	check_count 2
+	refused "a/one already has a protected Run" "$run_slot" acquire --protected a/one 3
+	refused "a/one already has a protected Run" "$run_slot" acquire A/ONE 4 --protected
+	check_count 2
+	"$run_slot" release a/one 2
+	"$run_slot" acquire a/one 3 >/dev/null
+	check_count 2
+	printf 'ok: a second protected Run in one repo is refused\n'
+}
+
+case_disk() {
+	RUN_SLOT_FREE_GIB=14
+	export RUN_SLOT_FREE_GIB
+	refused "14.0 GiB free" "$run_slot" acquire a/one 1
+	refused "mise run gc" "$run_slot" acquire a/one 1
+	check_count 0
+	RUN_SLOT_FREE_GIB=15
 	"$run_slot" acquire a/one 1 >/dev/null
-	refused "a/one already has a Run" "$run_slot" acquire a/one 2
-	refused "A/ONE already has a Run" "$run_slot" acquire A/ONE 3
 	check_count 1
-	printf 'ok: a second slot for the same repo is refused\n'
+	printf 'ok: a Run below the disk floor is refused\n'
 }
 
 case_release() {
 	"$run_slot" acquire a/one 1 >/dev/null
 	"$run_slot" acquire a/two 2 >/dev/null
-	"$run_slot" set-thread a/one thread-1
-	expect_slot a/one 1 thread-1
-	touch "$work/a/one/thread.tmp"
-	"$run_slot" release a/one
+	"$run_slot" set-thread a/one 1 thread-1
+	expect_slot a/one/1 1 thread-1
+	touch "$work/a/one/1/thread.tmp"
+	"$run_slot" release a/one 1
 	"$run_slot" acquire a/three 3 >/dev/null
-	expect_slot a/three 3 -
+	expect_slot a/three/3 3 -
 	check_count 2
 	printf 'ok: release frees a slot\n'
+}
+
+case_legacy() {
+	mkdir -p "$work/a/one" "$work/.machine/1"
+	printf '1\n' >"$work/a/one/machine"
+	printf '7\n' >"$work/a/one/issue"
+	printf 'thread-7\n' >"$work/a/one/thread"
+	printf 'a/one\n' >"$work/.machine/1/repo"
+	mkdir "$work/.machine/2"
+	printf 'other/repo\n' >"$work/.machine/2/repo"
+	touch -t 200001010000 "$work/.machine/2"
+	expect_slot a/one/7 7 thread-7
+	check_count 1
+	refused "2 Runs already active on this machine" "$run_slot" acquire a/two 8
+	"$run_slot" release a/one
+	check_count 0
+	if [ -d "$work/.machine/1" ] || [ -d "$work/.machine/2" ]; then
+		printf 'expected legacy machine slots to be released\n' >&2
+		return 1
+	fi
+	"$run_slot" acquire a/two 8 >/dev/null
+	check_count 1
+	expect_slot a/two/8 8 -
+	printf 'ok: a legacy slot is migrated on first touch\n'
 }
 
 case_traversal() {
@@ -82,9 +125,9 @@ case_newline_root() {
 	"$run_slot" acquire a/two 2 >/dev/null
 	check_count 2
 	touch -t 200001010000 "$RUN_SLOT_DIR/.machine/2"
-	"$run_slot" release a/one
+	"$run_slot" release a/one 1
 	check_count 1
-	expect_slot a/two 2 -
+	expect_slot a/two/2 2 -
 	"$run_slot" acquire a/three 3 >/dev/null
 	refused "2 Runs already active on this machine" "$run_slot" acquire a/four 4
 	check_count 2
@@ -97,7 +140,7 @@ case_trailing_root() {
 	"$run_slot" acquire a/one 1 >/dev/null
 	"$run_slot" acquire a/two 2 >/dev/null
 	check_count 2
-	expect_slot a/one 1 -
+	expect_slot a/one/1 1 -
 	printf 'ok: trailing slashes preserve slot names\n'
 }
 
@@ -107,7 +150,7 @@ case_dash_root() (
 	export RUN_SLOT_DIR
 	"$run_slot" acquire a/one 1 >/dev/null
 	check_count 1
-	expect_slot a/one 1 -
+	expect_slot a/one/1 1 -
 	printf 'ok: a leading dash in the slot root is literal\n'
 )
 
@@ -122,7 +165,7 @@ case_cdpath() (
 	"$run_slot" acquire a/two 2 >/dev/null
 	check_count 2
 	touch -t 200001010000 "$RUN_SLOT_DIR/.machine/2"
-	"$run_slot" release a/one
+	"$run_slot" release a/one 1
 	"$run_slot" acquire a/three 3 >/dev/null
 	refused "2 Runs already active on this machine" "$run_slot" acquire a/four 4
 	check_count 2
@@ -134,7 +177,7 @@ case_orphan() {
 	mkdir "$work/.machine/2"
 	touch -t 200001010000 "$work/.machine/2"
 	refused "2 Runs already active on this machine" "$run_slot" acquire a/two 2
-	"$run_slot" release a/one
+	"$run_slot" release a/one 1
 	if [ -d "$work/.machine/2" ]; then
 		printf 'expected the crashed machine slot to be pruned\n' >&2
 		return 1
@@ -145,7 +188,7 @@ case_orphan() {
 	fi
 	"$run_slot" acquire a/two 2 >/dev/null
 	check_count 1
-	expect_slot a/two 2 -
+	expect_slot a/two/2 2 -
 	printf 'ok: a crashed machine slot is pruned\n'
 }
 
@@ -207,7 +250,8 @@ run_case() {
 	work=$test_root/$1
 	mkdir "$work"
 	RUN_SLOT_DIR=$work
-	export RUN_SLOT_DIR
+	RUN_SLOT_FREE_GIB=100
+	export RUN_SLOT_DIR RUN_SLOT_FREE_GIB
 	"$1"
 }
 
@@ -217,8 +261,10 @@ trap 'rm -rf "$test_root"' EXIT
 case ${RUN_SLOT_CASE:-all} in
 two) run_case case_two ;;
 third) run_case case_third ;;
-same) run_case case_same ;;
+protected) run_case case_protected ;;
+disk) run_case case_disk ;;
 release) run_case case_release ;;
+legacy) run_case case_legacy ;;
 traversal) run_case case_traversal ;;
 permission) run_case case_permission ;;
 concurrent) run_case case_concurrent ;;
@@ -232,8 +278,10 @@ owner_permission) run_case case_owner_permission ;;
 all)
 	run_case case_two
 	run_case case_third
-	run_case case_same
+	run_case case_protected
+	run_case case_disk
 	run_case case_release
+	run_case case_legacy
 	run_case case_traversal
 	run_case case_permission
 	run_case case_concurrent

@@ -9,7 +9,7 @@ You work in ranokay's Factory. Capitalised terms are defined in `~/.agents/GLOSS
 - Workers and Reviewers run on `opencode-go/deepseek-v4.1-flash`, variant `max`, falling back to `opencode-go/glm-5.3`. Every agent you start names its model; never let bulk work inherit a frontier model.
 - The Worker runs `code-review` as its last step before opening the PR.
 - Effort: Dispatcher `low`, Supervisor `medium`. Use `high` only when ranokay asks, on a `protected` issue, or for `to-spec` / `to-tickets`.
-- At most 2 Runs per machine and 1 per repo.
+- At most 2 Runs per machine. Two Runs may share a repo, keyed by issue; at most one Run per repo may be protected. The second Run to merge rebases onto the new `main`, resolves conflicts, reruns the Gate and gets a delta `code-review` of the resolution commits. The rebase is not a failed attempt.
 
 ## System of Record
 

@@ -695,24 +695,34 @@ steps {
       ["run-slot"] = new Step {
         check = "sh {{root}}/skills/full-send/scripts/run-slot-test.sh"
         tests {
-          ["two slots succeed"] {
+          ["two Runs share one repo"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "two" }
             expect { code = 0 }
           }
-          ["a third repo is refused"] {
+          ["a third Run is refused by the machine cap"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "third" }
             expect { code = 0 }
           }
-          ["a second slot for the same repo is refused"] {
+          ["a second protected Run in one repo is refused"] {
             run = "check"
-            env { ["RUN_SLOT_CASE"] = "same" }
+            env { ["RUN_SLOT_CASE"] = "protected" }
+            expect { code = 0 }
+          }
+          ["a Run is refused below the disk floor"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "disk" }
             expect { code = 0 }
           }
           ["release frees a slot"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "release" }
+            expect { code = 0 }
+          }
+          ["a legacy slot is migrated on first touch"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "legacy" }
             expect { code = 0 }
           }
           ["a traversal is refused"] {
@@ -1301,6 +1311,11 @@ steps {
           ["the Supervisor records ordered fallback targets"] {
             run = "check"
             env { ["MESSAGES_CASE"] = "targets" }
+            expect { code = 0 }
+          }
+          ["the rebase path runs the Gate and a delta review without an attempt"] {
+            run = "check"
+            env { ["MESSAGES_CASE"] = "rebase" }
             expect { code = 0 }
           }
         }
