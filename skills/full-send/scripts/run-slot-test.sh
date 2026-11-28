@@ -116,8 +116,8 @@ case_legacy_orphan() {
 	mkdir -p "$work/a/one" "$work/a/two/8" "$work/.machine/1"
 	printf '2\n' >"$work/a/one/machine"
 	printf '7\n' >"$work/a/one/issue"
-	printf 'a/one\n' >"$work/.machine/1/repo"
-	printf '7\n' >"$work/.machine/1/issue"
+	printf 'a/two\n' >"$work/.machine/1/repo"
+	printf '8\n' >"$work/.machine/1/issue"
 	printf '1\n' >"$work/a/two/8/machine"
 	printf '8\n' >"$work/a/two/8/issue"
 	"$run_slot" list >/dev/null
@@ -132,6 +132,17 @@ case_legacy_orphan() {
 		return 1
 	fi
 	check_count 3
+	if [ -f "$work/a/one/7/machine" ]; then
+		printf 'the orphaned legacy slot kept a stale machine reference\n' >&2
+		return 1
+	fi
+	"$run_slot" release a/one 7
+	if [ ! -d "$work/.machine/2" ] || [ "$(cat "$work/a/three/9/machine")" != 2 ]; then
+		printf 'releasing the stale slot freed a live machine slot\n' >&2
+		return 1
+	fi
+	check_count 2
+	refused "2 Runs already active on this machine" "$run_slot" acquire a/four 10
 	printf 'ok: migration does not create a phantom machine slot\n'
 }
 

@@ -122,10 +122,17 @@ migrate_legacy() (
       candidate=$(cat "$target/machine")
       case $candidate in
       1 | 2) ;;
-      *) continue ;;
+      *)
+        rm -f "$target/machine"
+        continue
+        ;;
       esac
-      if [ -d "$machine_root/$candidate" ] && [ ! -f "$machine_root/$candidate/issue" ]; then
-        write_value "$machine_root/$candidate/issue" "$issue"
+      if [ -d "$machine_root/$candidate" ]; then
+        if [ ! -f "$machine_root/$candidate/issue" ]; then
+          write_value "$machine_root/$candidate/issue" "$issue"
+        fi
+      else
+        rm -f "$target/machine"
       fi
     fi
   done
