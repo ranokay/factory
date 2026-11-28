@@ -308,6 +308,9 @@ $argument" ;;
   fi
   write_value "$slot/machine" "$machine"
   write_value "$slot/issue" "$issue"
+  if [ "$protected" -eq 1 ]; then
+    : >"$slot/protected"
+  fi
   write_value "$machine_root/$machine/repo" "$repo"
   write_value "$machine_root/$machine/issue" "$issue"
   printf '%s\n' "$slot"
@@ -357,13 +360,15 @@ release() {
   repo_dir=$(dirname "$slot")
   marker=$repo_dir/.protected
   if [ -f "$marker/issue" ] && [ "$(cat "$marker/issue")" = "$issue" ]; then
-    release_protected_lock "$marker" "$repo"
+    if [ ! -d "$slot" ] || [ -f "$slot/protected" ]; then
+      release_protected_lock "$marker" "$repo"
+    fi
   fi
   if [ ! -d "$slot" ]; then
     return 0
   fi
   release_machine "$repo" "$issue" "$slot"
-  rm -f "$slot/issue" "$slot/thread" "$slot/machine" "$slot"/*.tmp
+  rm -f "$slot/issue" "$slot/thread" "$slot/machine" "$slot/protected" "$slot"/*.tmp
   rmdir "$slot" || fail "cannot release $repo issue $issue"
   prune_machine
   rmdir "$repo_dir" 2>/dev/null || true

@@ -244,7 +244,24 @@ case_protected_orphan() {
 	fi
 	"$run_slot" acquire --protected a/one 6 >/dev/null
 	check_count 1
-	printf 'ok: an interrupted protected acquisition is recoverable\n'
+	mkdir -p "$work/b/one/.protected" "$work/b/one/5"
+	printf '5\n' >"$work/b/one/.protected/issue"
+	printf '1\n' >"$work/b/one/5/machine"
+	printf '5\n' >"$work/b/one/5/issue"
+	"$run_slot" release b/one 5
+	if [ ! -d "$work/b/one/.protected" ]; then
+		printf 'an ordinary release cleared a protected lock\n' >&2
+		return 1
+	fi
+	mkdir -p "$work/b/one/5"
+	printf '5\n' >"$work/b/one/5/issue"
+	touch "$work/b/one/5/protected"
+	"$run_slot" release b/one 5
+	if [ -d "$work/b/one/.protected" ]; then
+		printf 'the protected owner could not clear its lock\n' >&2
+		return 1
+	fi
+	printf 'ok: an interrupted protected acquisition is recoverable and owned\n'
 }
 
 case_traversal() {
