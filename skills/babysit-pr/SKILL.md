@@ -74,6 +74,14 @@ state path when handing work off or resuming after compaction.
   failures. Retry a diagnosed flake once per unchanged head, job, and failure
   signature, recording the attempt so a new run ID does not reset the budget.
   Escalate a repeated failure instead of rerunning indefinitely.
+- If the integration branch moved while the PR was open, rebase onto it with
+  `GIT_EDITOR=:` and `GIT_SEQUENCE_EDITOR=:`, resolve conflicts against intended
+  behaviour, then rerun the Gate. The rebase is ordinary integration work, not
+  a failed attempt; a failed Gate or a blocking review finding after it is. Run
+  a delta `code-review` of the resolution commits with the pre-rebase head as
+  its fixed point, using `code-review`'s two-dot comparison so only those
+  commits are reviewed. Refresh the candidate head before readiness. This is
+  the second merger's path when two Runs shared a repo.
 - Batch related corrections and validate them. Commit only explicitly named
   authored paths in focused signed commits, then push the PR branch. Respect
   testing or push holds. Preserve checks and review requirements rather than

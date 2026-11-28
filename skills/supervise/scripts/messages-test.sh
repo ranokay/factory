@@ -138,12 +138,15 @@ case_waiting() {
 }
 
 case_rebase() {
+	babysit=$script_dir/../../babysit-pr/SKILL.md
+	review=$script_dir/../../code-review/SKILL.md
 	# shellcheck disable=SC2016 # The backticks are literal documentation text.
 	for line in \
 		'If the base branch moved, rebase onto it' \
 		'resolve conflicts' \
 		'rerun the Gate' \
 		'delta `code-review` of the resolution commits with the pre-rebase head as its fixed point' \
+		'two-dot comparison for a pre-rebase fixed point' \
 		'The rebase is not a failed attempt; a failed Gate or review after it is'; do
 		expect_file "$messages" "$line"
 	done
@@ -152,6 +155,15 @@ case_rebase() {
 		'a failed Gate or review after it is'; do
 		expect_file "$supervise" "$line"
 	done
+	for line in \
+		'rebase onto it with' \
+		'resolve conflicts against intended' \
+		'rerun the Gate' \
+		'pre-rebase head as' \
+		'two-dot comparison'; do
+		expect_file "$babysit" "$line"
+	done
+	expect_file "$review" 'git diff <fixed-point> HEAD'
 	printf 'ok: the rebase path runs the Gate and a delta review without an attempt\n'
 }
 

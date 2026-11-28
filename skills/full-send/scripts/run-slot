@@ -21,7 +21,7 @@ $HOME/.local/state/agent-tools/runs. The two machine slots live in
 $RUN_SLOT_DIR/.machine. The Factory allows 2 Runs per machine and lets two Runs
 share a repo, keyed by issue; at most one Run per repo may be protected. A new
 Run needs 15 GiB free disk. Set RUN_SLOT_FREE_GIB to override the detected
-free space and RUN_SLOT_DISK_PATH to choose the filesystem to check.
+free space in tests without touching the real disk.
 EOF
 }
 
@@ -62,10 +62,10 @@ free_gib() {
     printf '%s\n' "$RUN_SLOT_FREE_GIB"
     return 0
   fi
-  disk_path=${RUN_SLOT_DISK_PATH:-$root}
-  if [ ! -d "$disk_path" ]; then
-    disk_path=$HOME
-  fi
+  disk_path=$root
+  while [ ! -d "$disk_path" ] && [ "$disk_path" != / ]; do
+    disk_path=$(dirname "$disk_path")
+  done
   df -Pk "$disk_path" | awk 'NR == 2 { printf "%.1f", $4 / 1048576 }'
 }
 
@@ -134,6 +134,18 @@ cleanup_slot() {
   rmdir "$(dirname "$repo_dir")" 2>/dev/null || true
 }
 
+remove_machine_slot() {
+  slot_dir=$1
+  rm -f "$slot_dir/repo" "$slot_dir/issue" "$slot_dir"/*.tmp
+  rmdir "$slot_dir" || fail "cannot release machine slot ${slot_dir##*/}"
+}
+
+release_protected_lock() {
+  marker=$1
+  rm -f "$marker/issue" "$marker"/*.tmp
+  rmdir "$marker" || fail "cannot release the protected lock for $2"
+}
+
 claim_machine() {
   for candidate in 1 2; do
     if mkdir "$machine_root/$candidate" 2>/dev/null; then
@@ -156,8 +168,7 @@ release_machine() {
   if [ -f "$slot/machine" ]; then
     candidate=$(cat "$slot/machine")
     if [ -d "$machine_root/$candidate" ]; then
-      rm -f "$machine_root/$candidate/repo" "$machine_root/$candidate/issue" "$machine_root/$candidate"/*.tmp
-      rmdir "$machine_root/$candidate" || fail "cannot release machine slot $candidate"
+      remove_machine_slot "$machine_root/$candidate"
     fi
     return 0
   fi
@@ -167,8 +178,7 @@ release_machine() {
     if [ -f "$candidate/issue" ]; then
       [ "$(cat "$candidate/issue")" = "$issue" ] || continue
     fi
-    rm -f "$candidate/repo" "$candidate/issue" "$candidate"/*.tmp
-    rmdir "$candidate" || fail "cannot release machine slot ${candidate##*/}"
+    remove_machine_slot "$candidate"
     return 0
   done
 }
@@ -191,8 +201,7 @@ prune_machine() {
 $(repo_slots)
 EOF
     if [ -z "$referenced" ] && [ -n "$(find "$candidate" -maxdepth 0 -mmin +1 -print)" ]; then
-      rm -f "$candidate/repo" "$candidate/issue" "$candidate"/*.tmp
-      rmdir "$candidate" || fail "cannot release machine slot $index"
+      remove_machine_slot "$candidate"
     fi
   done
 }
@@ -237,8 +246,7 @@ $argument" ;;
   fi
   if ! machine=$(claim_machine); then
     if [ "$protected" -eq 1 ]; then
-      rm -f "$repo_dir/.protected/issue" "$repo_dir/.protected"/*.tmp
-      rmdir "$repo_dir/.protected" || fail "cannot release the protected lock for $repo"
+      release_protected_lock "$repo_dir/.protected" "$repo"
     fi
     cleanup_slot "$slot"
     exit 1
@@ -303,8 +311,7 @@ release() {
   if [ -f "$slot/protected" ]; then
     marker=$repo_dir/.protected
     if [ -f "$marker/issue" ] && [ "$(cat "$marker/issue")" = "$issue" ]; then
-      rm -f "$marker/issue" "$marker"/*.tmp
-      rmdir "$marker" || fail "cannot release the protected lock for $repo"
+      release_protected_lock "$marker" "$repo"
     fi
   fi
   rm -f "$slot/issue" "$slot/thread" "$slot/machine" "$slot/protected" "$slot"/*.tmp
