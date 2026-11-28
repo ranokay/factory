@@ -109,7 +109,16 @@ migrate_legacy() (
     esac
     target=$legacy/$issue
     if [ -d "$target" ]; then
-      rm -f "$legacy/machine" "$legacy/issue" "$legacy/thread" "$legacy"/*.tmp
+      for name in machine issue thread; do
+        if [ -f "$legacy/$name" ]; then
+          if [ -f "$target/$name" ]; then
+            cmp -s "$legacy/$name" "$target/$name" || fail "conflicting legacy metadata $legacy/$name"
+          else
+            mv "$legacy/$name" "$target/$name"
+          fi
+        fi
+      done
+      rm -f "$legacy"/*.tmp
       continue
     fi
     mkdir "$target" || fail "cannot migrate legacy slot $legacy"
@@ -254,6 +263,7 @@ $argument" ;;
       cleanup_slot "$slot"
       fail "$repo already has a protected Run"
     fi
+    write_value "$repo_dir/.protected/issue" "$issue"
   fi
   if ! machine=$(claim_machine); then
     if [ "$protected" -eq 1 ]; then
@@ -264,10 +274,6 @@ $argument" ;;
   fi
   write_value "$slot/machine" "$machine"
   write_value "$slot/issue" "$issue"
-  if [ "$protected" -eq 1 ]; then
-    : >"$slot/protected"
-    write_value "$repo_dir/.protected/issue" "$issue"
-  fi
   write_value "$machine_root/$machine/repo" "$repo"
   write_value "$machine_root/$machine/issue" "$issue"
   printf '%s\n' "$slot"
@@ -314,18 +320,16 @@ release() {
   repo=$(normalize_repo "$1")
   issue=$2
   slot=$(slot_for "$repo" "$issue")
+  repo_dir=$(dirname "$slot")
+  marker=$repo_dir/.protected
+  if [ -f "$marker/issue" ] && [ "$(cat "$marker/issue")" = "$issue" ]; then
+    release_protected_lock "$marker" "$repo"
+  fi
   if [ ! -d "$slot" ]; then
     return 0
   fi
-  repo_dir=$(dirname "$slot")
   release_machine "$repo" "$issue" "$slot"
-  if [ -f "$slot/protected" ]; then
-    marker=$repo_dir/.protected
-    if [ -f "$marker/issue" ] && [ "$(cat "$marker/issue")" = "$issue" ]; then
-      release_protected_lock "$marker" "$repo"
-    fi
-  fi
-  rm -f "$slot/issue" "$slot/thread" "$slot/machine" "$slot/protected" "$slot"/*.tmp
+  rm -f "$slot/issue" "$slot/thread" "$slot/machine" "$slot"/*.tmp
   rmdir "$slot" || fail "cannot release $repo issue $issue"
   prune_machine
   rmdir "$repo_dir" 2>/dev/null || true

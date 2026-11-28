@@ -164,6 +164,12 @@ case_rebase() {
 		expect_file "$babysit" "$line"
 	done
 	expect_file "$full_send" 'up to the machine cap in one pass'
+	for line in \
+		'If a Supervisor thread exists but its last message names no fork' \
+		'with an issue still in flight, end your turn' \
+		'record the stopped thread with'; do
+		expect_file "$full_send" "$line"
+	done
 	printf 'ok: the rebase path runs the Gate and a delta review without an attempt\n'
 }
 

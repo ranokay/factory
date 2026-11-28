@@ -146,6 +146,40 @@ case_legacy_orphan() {
 	printf 'ok: migration does not create a phantom machine slot\n'
 }
 
+case_legacy_partial() {
+	mkdir -p "$work/a/one/7"
+	printf '1\n' >"$work/a/one/machine"
+	printf '7\n' >"$work/a/one/issue"
+	printf 'thread-7\n' >"$work/a/one/thread"
+	"$run_slot" list >/dev/null
+	if [ "$(cat "$work/a/one/7/thread")" != thread-7 ] || [ "$(cat "$work/a/one/7/machine")" != 1 ]; then
+		printf 'a partially migrated slot lost its metadata\n' >&2
+		return 1
+	fi
+	expect_slot a/one/7 7 thread-7
+	check_count 1
+	printf 'ok: a partial migration finishes instead of deleting metadata\n'
+}
+
+case_protected_orphan() {
+	mkdir -p "$work/a/one/.protected"
+	printf '5\n' >"$work/a/one/.protected/issue"
+	refused "a/one already has a protected Run" "$run_slot" acquire --protected a/one 6
+	"$run_slot" release a/one 6
+	if [ "$(cat "$work/a/one/.protected/issue")" != 5 ]; then
+		printf 'releasing a different issue cleared the protected lock\n' >&2
+		return 1
+	fi
+	"$run_slot" release a/one 5
+	if [ -d "$work/a/one/.protected" ]; then
+		printf 'the orphaned protected lock survived release\n' >&2
+		return 1
+	fi
+	"$run_slot" acquire --protected a/one 6 >/dev/null
+	check_count 1
+	printf 'ok: an interrupted protected acquisition is recoverable\n'
+}
+
 case_traversal() {
 	refused "invalid repository" "$run_slot" acquire ../evil 1
 	check_count 0
@@ -330,6 +364,8 @@ disk_path) run_case case_disk_path ;;
 release) run_case case_release ;;
 legacy) run_case case_legacy ;;
 legacy_orphan) run_case case_legacy_orphan ;;
+legacy_partial) run_case case_legacy_partial ;;
+protected_orphan) run_case case_protected_orphan ;;
 traversal) run_case case_traversal ;;
 permission) run_case case_permission ;;
 concurrent) run_case case_concurrent ;;
@@ -349,6 +385,8 @@ all)
 	run_case case_release
 	run_case case_legacy
 	run_case case_legacy_orphan
+	run_case case_legacy_partial
+	run_case case_protected_orphan
 	run_case case_traversal
 	run_case case_permission
 	run_case case_concurrent
