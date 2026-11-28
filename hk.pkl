@@ -745,6 +745,11 @@ steps {
             env { ["RUN_SLOT_CASE"] = "legacy_conflict" }
             expect { code = 0 }
           }
+          ["migration keeps a valid uppercase legacy machine reference"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "legacy_upper" }
+            expect { code = 0 }
+          }
           ["an interrupted protected acquisition is recoverable"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "protected_orphan" }

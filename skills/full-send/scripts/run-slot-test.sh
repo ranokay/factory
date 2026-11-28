@@ -213,6 +213,21 @@ case_legacy_conflict() {
 	printf 'ok: migration drops a machine ref owned by another Run\n'
 }
 
+case_legacy_upper() {
+	mkdir -p "$work/A/ONE" "$work/.machine/1"
+	printf 'a/one\n' >"$work/.machine/1/repo"
+	printf '1\n' >"$work/A/ONE/machine"
+	printf '7\n' >"$work/A/ONE/issue"
+	"$run_slot" list >/dev/null
+	if [ "$(cat "$work/A/ONE/7/machine")" != 1 ] || [ "$(cat "$work/.machine/1/issue")" != 7 ]; then
+		printf 'migration dropped a valid uppercase legacy machine reference\n' >&2
+		return 1
+	fi
+	expect_slot A/ONE/7 7 -
+	check_count 1
+	printf 'ok: migration keeps a valid uppercase legacy machine reference\n'
+}
+
 case_protected_orphan() {
 	mkdir -p "$work/a/one/.protected"
 	printf '5\n' >"$work/a/one/.protected/issue"
@@ -418,6 +433,7 @@ legacy) run_case case_legacy ;;
 legacy_orphan) run_case case_legacy_orphan ;;
 legacy_partial) run_case case_legacy_partial ;;
 legacy_conflict) run_case case_legacy_conflict ;;
+legacy_upper) run_case case_legacy_upper ;;
 protected_orphan) run_case case_protected_orphan ;;
 traversal) run_case case_traversal ;;
 permission) run_case case_permission ;;
@@ -440,6 +456,7 @@ all)
 	run_case case_legacy_orphan
 	run_case case_legacy_partial
 	run_case case_legacy_conflict
+	run_case case_legacy_upper
 	run_case case_protected_orphan
 	run_case case_traversal
 	run_case case_permission

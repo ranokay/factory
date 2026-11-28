@@ -131,7 +131,8 @@ reconcile_machine_ref() {
           other=$root_prefix/$relative
           [ -f "$other/machine" ] || continue
           [ "$(cat "$other/machine")" = "$candidate" ] || continue
-          [ "$relative" = "$repo/$issue" ] && continue
+          normalized_relative=$(normalize_repo "${relative%/*}")/${relative##*/}
+          [ "$normalized_relative" = "$repo/$issue" ] && continue
           claimed=1
           break
         done <<EOF
