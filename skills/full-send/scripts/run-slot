@@ -122,11 +122,25 @@ reconcile_machine_ref() {
       owner_issue=$(cat "$machine_dir/issue")
     fi
     if [ -z "$owner_repo" ] || [ "$owner_repo" = "$repo" ]; then
-      if [ -z "$owner_issue" ] || [ "$owner_issue" = "$issue" ]; then
-        if [ -z "$owner_issue" ]; then
-          write_value "$machine_dir/issue" "$issue"
-        fi
+      if [ "$owner_issue" = "$issue" ]; then
         return 0
+      fi
+      if [ -z "$owner_issue" ]; then
+        claimed=
+        while IFS= read -r relative; do
+          other=$root_prefix/$relative
+          [ -f "$other/machine" ] || continue
+          [ "$(cat "$other/machine")" = "$candidate" ] || continue
+          [ "$relative" = "$repo/$issue" ] && continue
+          claimed=1
+          break
+        done <<EOF
+$(repo_slots)
+EOF
+        if [ -z "$claimed" ]; then
+          write_value "$machine_dir/issue" "$issue"
+          return 0
+        fi
       fi
     fi
   fi
@@ -215,9 +229,8 @@ release_machine() {
   for candidate in "$machine_root"/*; do
     [ -f "$candidate/repo" ] || continue
     [ "$(cat "$candidate/repo")" = "$repo" ] || continue
-    if [ -f "$candidate/issue" ]; then
-      [ "$(cat "$candidate/issue")" = "$issue" ] || continue
-    fi
+    [ -f "$candidate/issue" ] || continue
+    [ "$(cat "$candidate/issue")" = "$issue" ] || continue
     remove_machine_slot "$candidate"
     return 0
   done

@@ -190,6 +190,26 @@ case_legacy_conflict() {
 	"$run_slot" acquire c/one 11 >/dev/null
 	check_count 2
 	refused "2 Runs already active on this machine" "$run_slot" acquire d/one 12
+	rm -rf "$work/a" "$work/b" "$work/c" "$work/.machine"
+	mkdir -p "$work/a/one/7" "$work/.machine/1"
+	printf 'a/one\n' >"$work/.machine/1/repo"
+	printf '1\n' >"$work/a/one/7/machine"
+	printf '7\n' >"$work/a/one/7/issue"
+	printf '1\n' >"$work/a/one/machine"
+	printf '8\n' >"$work/a/one/issue"
+	"$run_slot" list >/dev/null
+	if [ -f "$work/a/one/8/machine" ] || [ -f "$work/.machine/1/issue" ]; then
+		printf 'migration claimed a machine slot held without an issue file\n' >&2
+		return 1
+	fi
+	"$run_slot" release a/one 8
+	if [ ! -d "$work/.machine/1" ]; then
+		printf 'releasing the stale slot freed a live machine slot\n' >&2
+		return 1
+	fi
+	"$run_slot" acquire b/two 9 >/dev/null
+	check_count 2
+	refused "2 Runs already active on this machine" "$run_slot" acquire c/three 10
 	printf 'ok: migration drops a machine ref owned by another Run\n'
 }
 
