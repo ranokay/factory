@@ -100,6 +100,8 @@ repo_slots() (
 
 reconcile_machine_ref() {
   target=$1
+  repo=$(normalize_repo "$2")
+  issue=$3
   [ -f "$target/machine" ] || return 0
   candidate=$(cat "$target/machine")
   case $candidate in
@@ -109,13 +111,26 @@ reconcile_machine_ref() {
     return 0
     ;;
   esac
-  if [ -d "$machine_root/$candidate" ]; then
-    if [ ! -f "$machine_root/$candidate/issue" ]; then
-      write_value "$machine_root/$candidate/issue" "$2"
+  machine_dir=$machine_root/$candidate
+  if [ -d "$machine_dir" ]; then
+    owner_repo=
+    owner_issue=
+    if [ -f "$machine_dir/repo" ]; then
+      owner_repo=$(cat "$machine_dir/repo")
     fi
-  else
-    rm -f "$target/machine"
+    if [ -f "$machine_dir/issue" ]; then
+      owner_issue=$(cat "$machine_dir/issue")
+    fi
+    if [ -z "$owner_repo" ] || [ "$owner_repo" = "$repo" ]; then
+      if [ -z "$owner_issue" ] || [ "$owner_issue" = "$issue" ]; then
+        if [ -z "$owner_issue" ]; then
+          write_value "$machine_dir/issue" "$issue"
+        fi
+        return 0
+      fi
+    fi
   fi
+  rm -f "$target/machine"
 }
 
 migrate_legacy() (
@@ -139,7 +154,7 @@ migrate_legacy() (
         fi
       done
       rm -f "$legacy"/*.tmp
-      reconcile_machine_ref "$target" "$issue"
+      reconcile_machine_ref "$target" "${legacy#./}" "$issue"
       continue
     fi
     mkdir "$target" || fail "cannot migrate legacy slot $legacy"
@@ -148,7 +163,7 @@ migrate_legacy() (
         mv "$legacy/$name" "$target/$name"
       fi
     done
-    reconcile_machine_ref "$target" "$issue"
+    reconcile_machine_ref "$target" "${legacy#./}" "$issue"
   done
 )
 

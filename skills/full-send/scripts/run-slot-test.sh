@@ -169,6 +169,30 @@ case_legacy_partial() {
 	printf 'ok: a partial migration finishes and keeps the machine cap\n'
 }
 
+case_legacy_conflict() {
+	mkdir -p "$work/a/one" "$work/b/one/10" "$work/.machine/1"
+	printf '1\n' >"$work/a/one/machine"
+	printf '7\n' >"$work/a/one/issue"
+	printf 'b/one\n' >"$work/.machine/1/repo"
+	printf '10\n' >"$work/.machine/1/issue"
+	printf '1\n' >"$work/b/one/10/machine"
+	printf '10\n' >"$work/b/one/10/issue"
+	"$run_slot" list >/dev/null
+	if [ -f "$work/a/one/7/machine" ]; then
+		printf 'migration kept a machine slot owned by another Run\n' >&2
+		return 1
+	fi
+	"$run_slot" release a/one 7
+	if [ ! -d "$work/.machine/1" ]; then
+		printf "releasing the stale slot freed another Run's machine slot\n" >&2
+		return 1
+	fi
+	"$run_slot" acquire c/one 11 >/dev/null
+	check_count 2
+	refused "2 Runs already active on this machine" "$run_slot" acquire d/one 12
+	printf 'ok: migration drops a machine ref owned by another Run\n'
+}
+
 case_protected_orphan() {
 	mkdir -p "$work/a/one/.protected"
 	printf '5\n' >"$work/a/one/.protected/issue"
@@ -373,6 +397,7 @@ release) run_case case_release ;;
 legacy) run_case case_legacy ;;
 legacy_orphan) run_case case_legacy_orphan ;;
 legacy_partial) run_case case_legacy_partial ;;
+legacy_conflict) run_case case_legacy_conflict ;;
 protected_orphan) run_case case_protected_orphan ;;
 traversal) run_case case_traversal ;;
 permission) run_case case_permission ;;
@@ -394,6 +419,7 @@ all)
 	run_case case_legacy
 	run_case case_legacy_orphan
 	run_case case_legacy_partial
+	run_case case_legacy_conflict
 	run_case case_protected_orphan
 	run_case case_traversal
 	run_case case_permission

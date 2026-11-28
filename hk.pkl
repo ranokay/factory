@@ -740,6 +740,11 @@ steps {
             env { ["RUN_SLOT_CASE"] = "legacy_partial" }
             expect { code = 0 }
           }
+          ["migration drops a machine ref owned by another Run"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "legacy_conflict" }
+            expect { code = 0 }
+          }
           ["an interrupted protected acquisition is recoverable"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "protected_orphan" }
