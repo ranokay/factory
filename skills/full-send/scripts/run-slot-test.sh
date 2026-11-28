@@ -31,8 +31,37 @@ case_protected() {
 	"$run_slot" release a/one 2
 	"$run_slot" acquire a/one 3 >/dev/null
 	check_count 2
+	"$run_slot" release a/one 3
+	"$run_slot" release a/one 1
+	"$run_slot" acquire --protected a/one 4 >/dev/null
+	check_count 1
+	expect_slot a/one/4 4 -
 	printf 'ok: a second protected Run in one repo is refused\n'
 }
+
+case_disk_path() (
+	bin=$test_root/bin
+	mkdir "$bin"
+	cat >"$bin/df" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$2" >"$DF_PATH_LOG"
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n'
+printf '/dev/fake 100 0 14680064 1%% /\n'
+EOF
+	chmod +x "$bin/df"
+	DF_PATH_LOG=$test_root/df-path
+	export DF_PATH_LOG PATH="$bin:$PATH"
+	unset RUN_SLOT_FREE_GIB
+	RUN_SLOT_DIR=$work/missing/deep/root
+	export RUN_SLOT_DIR
+	refused "14.0 GiB free" "$run_slot" acquire a/one 1
+	if ! grep -Fxq "$work" "$DF_PATH_LOG"; then
+		printf 'expected df to check %s, got: %s\n' "$work" "$(cat "$DF_PATH_LOG")" >&2
+		return 1
+	fi
+	check_count 0
+	printf 'ok: a missing slot root checks its nearest existing ancestor\n'
+)
 
 case_disk() {
 	RUN_SLOT_FREE_GIB=14
@@ -263,6 +292,7 @@ two) run_case case_two ;;
 third) run_case case_third ;;
 protected) run_case case_protected ;;
 disk) run_case case_disk ;;
+disk_path) run_case case_disk_path ;;
 release) run_case case_release ;;
 legacy) run_case case_legacy ;;
 traversal) run_case case_traversal ;;
@@ -280,6 +310,7 @@ all)
 	run_case case_third
 	run_case case_protected
 	run_case case_disk
+	run_case case_disk_path
 	run_case case_release
 	run_case case_legacy
 	run_case case_traversal

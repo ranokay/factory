@@ -79,9 +79,10 @@ state path when handing work off or resuming after compaction.
   behaviour, then rerun the Gate. The rebase is ordinary integration work, not
   a failed attempt; a failed Gate or a blocking review finding after it is. Run
   a delta `code-review` of the resolution commits with the pre-rebase head as
-  its fixed point, giving the Reviewers the exact two-dot delta
-  `git diff <pre-rebase head> HEAD` so only those commits are reviewed. Refresh
-  the candidate head before readiness. This is
+  its fixed point: run the skill's two axes with the Reviewers given the exact
+  two-dot diff command `git diff <pre-rebase head> HEAD`, because the skill's
+  default three-dot comparison uses the old merge-base and would re-review the
+  whole branch. Refresh the candidate head before readiness. This is
   the second merger's path when two Runs shared a repo.
 - Batch related corrections and validate them. Commit only explicitly named
   authored paths in focused signed commits, then push the PR branch. Respect

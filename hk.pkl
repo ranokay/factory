@@ -715,6 +715,11 @@ steps {
             env { ["RUN_SLOT_CASE"] = "disk" }
             expect { code = 0 }
           }
+          ["a missing slot root checks its nearest existing ancestor"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "disk_path" }
+            expect { code = 0 }
+          }
           ["release frees a slot"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "release" }

@@ -139,6 +139,7 @@ case_waiting() {
 
 case_rebase() {
 	babysit=$script_dir/../../babysit-pr/SKILL.md
+	full_send=$script_dir/../../full-send/SKILL.md
 	# shellcheck disable=SC2016 # The backticks are literal documentation text.
 	for line in \
 		'If the base branch moved, rebase onto it' \
@@ -162,6 +163,7 @@ case_rebase() {
 		'git diff <pre-rebase head> HEAD'; do
 		expect_file "$babysit" "$line"
 	done
+	expect_file "$full_send" 'up to the machine cap in one pass'
 	printf 'ok: the rebase path runs the Gate and a delta review without an attempt\n'
 }
 
