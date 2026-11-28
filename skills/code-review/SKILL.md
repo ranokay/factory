@@ -20,8 +20,6 @@ Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main
 
 Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
 
-For a rebase delta, where the fixed point is the pre-rebase head, use `git diff <fixed-point> HEAD` (two-dot) instead: after a rebase the three-dot merge-base is the old base, so it re-reviews the whole branch rather than only the resolution commits.
-
 Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents.
 
 ### 2. Identify the spec source
