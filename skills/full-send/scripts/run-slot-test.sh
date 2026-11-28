@@ -112,6 +112,29 @@ case_legacy() {
 	printf 'ok: a legacy slot is migrated on first touch\n'
 }
 
+case_legacy_orphan() {
+	mkdir -p "$work/a/one" "$work/a/two/8" "$work/.machine/1"
+	printf '2\n' >"$work/a/one/machine"
+	printf '7\n' >"$work/a/one/issue"
+	printf 'a/one\n' >"$work/.machine/1/repo"
+	printf '7\n' >"$work/.machine/1/issue"
+	printf '1\n' >"$work/a/two/8/machine"
+	printf '8\n' >"$work/a/two/8/issue"
+	"$run_slot" list >/dev/null
+	if [ -d "$work/.machine/2" ]; then
+		printf 'migration created a machine slot that was never claimed\n' >&2
+		return 1
+	fi
+	check_count 2
+	"$run_slot" acquire a/three 9 >/dev/null
+	if [ "$(cat "$work/a/three/9/machine")" != 2 ]; then
+		printf 'expected the free machine slot 2, got %s\n' "$(cat "$work/a/three/9/machine")" >&2
+		return 1
+	fi
+	check_count 3
+	printf 'ok: migration does not create a phantom machine slot\n'
+}
+
 case_traversal() {
 	refused "invalid repository" "$run_slot" acquire ../evil 1
 	check_count 0
@@ -295,6 +318,7 @@ disk) run_case case_disk ;;
 disk_path) run_case case_disk_path ;;
 release) run_case case_release ;;
 legacy) run_case case_legacy ;;
+legacy_orphan) run_case case_legacy_orphan ;;
 traversal) run_case case_traversal ;;
 permission) run_case case_permission ;;
 concurrent) run_case case_concurrent ;;
@@ -313,6 +337,7 @@ all)
 	run_case case_disk_path
 	run_case case_release
 	run_case case_legacy
+	run_case case_legacy_orphan
 	run_case case_traversal
 	run_case case_permission
 	run_case case_concurrent

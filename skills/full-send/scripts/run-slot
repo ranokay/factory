@@ -120,7 +120,11 @@ migrate_legacy() (
     done
     if [ -f "$target/machine" ]; then
       candidate=$(cat "$target/machine")
-      if [ ! -f "$machine_root/$candidate/issue" ]; then
+      case $candidate in
+      1 | 2) ;;
+      *) continue ;;
+      esac
+      if [ -d "$machine_root/$candidate" ] && [ ! -f "$machine_root/$candidate/issue" ]; then
         write_value "$machine_root/$candidate/issue" "$issue"
       fi
     fi

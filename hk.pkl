@@ -730,6 +730,11 @@ steps {
             env { ["RUN_SLOT_CASE"] = "legacy" }
             expect { code = 0 }
           }
+          ["migration does not create a phantom machine slot"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "legacy_orphan" }
+            expect { code = 0 }
+          }
           ["a traversal is refused"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "traversal" }
