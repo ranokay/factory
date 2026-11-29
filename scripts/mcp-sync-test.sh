@@ -654,6 +654,13 @@ assert "projects" not in user and "cua-driver" not in user.get("mcpServers",{}),
 	[ "$code" -ne 0 ] || fail "a malformed projects value passed the trust check"
 	expect_contains "$output" "projects must be an object"
 	expect_not_contains "$output" "Traceback"
+	printf '{"projects":{"%s":"x"}}\n' "$project" >"$home/.claude.json"
+	rm -f "$project/.mcp.json" "$project/opencode.json" "$project/.codex/config.toml" "$project/.claude/settings.local.json"
+	run_project
+	[ "$code" -ne 0 ] || fail "a malformed project entry passed the trust check"
+	expect_contains "$output" "projects entry for $project must be an object"
+	expect_not_contains "$output" "Traceback"
+	[ ! -e "$project/.mcp.json" ] || fail "a failed render wrote project configs before the trust read"
 	printf 'ok: an apple project gets cua-driver in every native config, approved and excluded; trust is reported, never written\n'
 }
 
@@ -861,6 +868,8 @@ assert command.endswith("/.local/bin/cua-driver"), command
 assert json.load(open(root+"/.claude/settings.local.json"))["enabledMcpjsonServers"]==["cua-driver"]
 ' "$project"
 	[ "$code" -eq 0 ] || fail "$output"
+	run_python -c 'import sys,tomllib; run=tomllib.load(open(sys.argv[1]+"/profiles/universal/tasks.toml","rb"))["mcp:project"]["run"]; assert "python3" not in run and "mise -C" in run, run' "$root"
+	[ "$code" -eq 0 ] || fail "the mcp:project task probes a bare python3 or lacks the mise resolution: $output"
 	printf 'ok: mise run mcp:project resolves the Factory Python and renders the project configs\n'
 }
 
