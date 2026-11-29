@@ -192,13 +192,13 @@ def git(git_bin: str, checkout: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def git_dirs(checkout: Path, git_bin: str) -> tuple[Path, Path]:
+def git_dirs(git_bin: str, checkout: Path) -> tuple[Path, Path]:
     git_dir = git(git_bin, checkout, "rev-parse", "--path-format=absolute", "--git-dir")
     common = git(git_bin, checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
     return Path(git_dir), Path(common)
 
 
-def is_tracked(checkout: Path, relative: Path, git_bin: str) -> bool:
+def is_tracked(git_bin: str, checkout: Path, relative: Path) -> bool:
     return run_git(git_bin, checkout, "ls-files", "--error-unmatch", "--", str(relative)).returncode == 0
 
 
@@ -291,7 +291,7 @@ def plan_checkout(
     profiles = checkout_profiles(checkout, known)
     if profiles is None:
         return [], []
-    git_dir, common = git_dirs(checkout, git_bin)
+    git_dir, common = git_dirs(git_bin, checkout)
     ledger_path = git_dir / LEDGER_PATH
     ledger = read_ledger(ledger_path)
     hidden = hidden_skills(manifest, profiles)
@@ -300,7 +300,7 @@ def plan_checkout(
 
     def project_file(relative: Path) -> str | None:
         target = checkout / relative
-        if is_tracked(checkout, relative, git_bin):
+        if is_tracked(git_bin, checkout, relative):
             errors.append(f"{relative} is tracked by git; refusing to render it")
             return None
         return read_text(target)
@@ -314,7 +314,7 @@ def plan_checkout(
     )
     errors.extend(claude_conflicts)
     claude_next = json_text(claude_doc)
-    if claude_next != claude_current and not is_tracked(checkout, CLAUDE_PATH, git_bin):
+    if claude_next != claude_current and not is_tracked(git_bin, checkout, CLAUDE_PATH):
         changes.append(Change(checkout / CLAUDE_PATH, claude_next))
 
     opencode_current = project_file(OPENCODE_PATH)
@@ -326,7 +326,7 @@ def plan_checkout(
     )
     errors.extend(opencode_conflicts)
     opencode_next = json_text(opencode_doc)
-    if opencode_next != opencode_current and not is_tracked(checkout, OPENCODE_PATH, git_bin):
+    if opencode_next != opencode_current and not is_tracked(git_bin, checkout, OPENCODE_PATH):
         changes.append(Change(checkout / OPENCODE_PATH, opencode_next))
 
     exclude = common / "info" / "exclude"
@@ -337,7 +337,7 @@ def plan_checkout(
         changes.append(Change(exclude, exclude_next))
 
     if tools is not None:
-        changes.append(hook_change(checkout, common, tools, git_bin))
+        changes.append(hook_change(git_bin, checkout, common, tools))
 
     ledger_next = None
     if claude_owned or opencode_owned:
@@ -348,7 +348,7 @@ def plan_checkout(
     return changes, errors
 
 
-def hook_change(checkout: Path, common: Path, tools: HookTools, git_bin: str) -> Change:
+def hook_change(git_bin: str, checkout: Path, common: Path, tools: HookTools) -> Change:
     configured = run_git(git_bin, checkout, "config", "--path", "--get", "core.hooksPath")
     if configured.returncode == 0 and configured.stdout.strip():
         hooks = Path(configured.stdout.strip())
