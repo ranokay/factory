@@ -48,6 +48,11 @@ tag's tagger date; a lightweight tag, or an annotated tag without a tagger date,
 the tagged commit's committer date. An annotated tag that points at a non-commit
 object is refused. A comment before the first such tag has none.
 
+Receipts: the Run receipt is read from the collapsed block or from the older bold
+**Run receipt** block; both use the same field rules. A comment with the marker
+but no receipt is reported as no receipt, separately from malformed. A receipt that
+cannot be read is malformed. Both are listed by PR and excluded from statistics.
+
 Token cost: any "<number> <label>" pair with a known label (input, output,
 reasoning, cache read, cache write; commas allowed in numbers) is usage. A
 Token cost that matches "unavailable (<reason>)" is missing usage. Anything else
@@ -67,6 +72,13 @@ ago may be missing from the result. The output prints how many PRs were searched
 
 class Refused(Exception):
     pass
+
+
+class NoReceipt(Refused):
+    pass
+
+
+RECEIPT_HEADING = re.compile(r"#{1,6} Run receipt|\*\*Run receipt\*\*|<summary>Run receipt</summary>")
 
 
 def parse_time(value):
@@ -92,16 +104,15 @@ def parse_cost(text):
 
 def parse_receipt(body):
     lines = body.splitlines()
-    if "<summary>Run receipt</summary>" not in lines:
-        raise Refused("no Run receipt")
-    start = lines.index("<summary>Run receipt</summary>")
+    starts = [index for index, line in enumerate(lines) if RECEIPT_HEADING.fullmatch(line)]
+    if not starts:
+        raise NoReceipt("no receipt")
+    start = starts[0]
     fields = {}
     gates = 0
     in_gates = False
-    closed = False
     for line in lines[start + 1 :]:
         if line == "</details>":
-            closed = True
             break
         if line == "- Gates run:":
             in_gates = True
@@ -118,8 +129,6 @@ def parse_receipt(body):
                         raise Refused(f"receipt repeats {key}")
                     fields[key] = match.groups()
                     break
-    if not closed:
-        raise Refused("receipt has no closing </details>")
     for key in RECEIPT_LINES:
         if key not in fields:
             raise Refused(f"receipt has no {key} line")
@@ -161,6 +170,10 @@ def row_for(repo, number, created_at, body, tags):
     }
     try:
         receipt = parse_receipt(body)
+    except NoReceipt as error:
+        row["status"] = "no receipt"
+        row["reason"] = str(error)
+        return row
     except Refused as error:
         row["reason"] = str(error)
         return row
@@ -184,6 +197,7 @@ def evidence_rows(repo, number, comments, tags):
         return []
     if len(evidence) > 1:
         row = row_for(repo, number, evidence[0]["created_at"], "", tags)
+        row["status"] = "malformed"
         row["reason"] = f"{len(evidence)} evidence comments; expected one"
         return [row]
     return [row_for(repo, number, evidence[0]["created_at"], evidence[0]["body"], tags)]
@@ -341,6 +355,8 @@ def cell(row, component):
         return "malformed"
     if row["status"] == "missing":
         return "missing"
+    if row["status"] == "no receipt":
+        return "no receipt"
     value = row["usage"][component]
     return "not reported" if value is None else f"{value:,}"
 
@@ -374,15 +390,21 @@ def malformed_lines(rows):
     return [f"  {row['repo']}#{row['pr']}: {row['reason']}" for row in rows if row["status"] == "malformed"]
 
 
+def no_receipt_lines(rows):
+    return [f"  {row['repo']}#{row['pr']}" for row in rows if row["status"] == "no receipt"]
+
+
 def comparison(label, rows, selector):
     selected = [row for row in rows if in_selection(row, selector)]
     usage = [row for row in selected if row["status"] == "usage"]
     missing = [row for row in selected if row["status"] == "missing"]
     malformed = [row for row in selected if row["status"] == "malformed"]
-    parsed = [row for row in selected if row["status"] != "malformed"]
+    no_receipt = [row for row in selected if row["status"] == "no receipt"]
+    parsed = [row for row in selected if row["status"] in ("usage", "missing")]
     lines = [
         f"{label}: {selector.text}",
-        f"  Runs: {len(selected)}; with usage {len(usage)}; missing usage {len(missing)}; malformed {len(malformed)}",
+        f"  Runs: {len(selected)}; with usage {len(usage)}; missing usage {len(missing)}; "
+        f"malformed {len(malformed)}; no receipt {len(no_receipt)}",
     ]
     for component in COMPONENTS:
         summary = summarize([row["usage"][component] for row in usage if row["usage"][component] is not None])
@@ -400,6 +422,9 @@ def comparison(label, rows, selector):
     if malformed:
         lines.append("  malformed Runs (excluded from statistics):")
         lines.extend("  " + line for line in malformed_lines(malformed))
+    if no_receipt:
+        lines.append("  no receipt (excluded from statistics):")
+        lines.extend("  " + line for line in no_receipt_lines(no_receipt))
     return "\n".join(lines)
 
 
@@ -434,6 +459,10 @@ def main(argv=None):
             if malformed:
                 print("malformed Runs (listed, excluded from statistics):")
                 print("\n".join(malformed))
+            no_receipt = no_receipt_lines(selected)
+            if no_receipt:
+                print("no receipt (listed, excluded from statistics):")
+                print("\n".join(no_receipt))
         else:
             left, right = parse_selector(args.left), parse_selector(args.right)
             print(f"searched {searched} PRs; {skipped} without an evidence comment")

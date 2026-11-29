@@ -156,7 +156,7 @@ class FixtureSetTests(unittest.TestCase):
         return {(row["repo"], row["pr"]): row for row in self.rows}
 
     def test_per_run_rows(self):
-        self.assertEqual((self.searched, self.skipped, len(self.rows)), (9, 0, 9))
+        self.assertEqual((self.searched, self.skipped, len(self.rows)), (12, 0, 12))
         index = self.by_pr()
         r1 = index[("ranokay/factory", 101)]
         self.assertEqual((r1["model"], r1["variant"], r1["fallback"], r1["attempts"], r1["gates"], r1["tag"]),
@@ -167,6 +167,33 @@ class FixtureSetTests(unittest.TestCase):
         self.assertEqual(index[("ranokay/factory", 103)]["reason"], "receipt has no cost line")
         self.assertEqual(index[("ranokay/factory", 104)]["reason"], "Token cost has no recognised usage pair")
 
+    def test_older_bold_layout_reads_through_the_same_field_rules(self):
+        row = self.by_pr()[("ranokay/factory", 69)]
+        self.assertEqual((row["status"], row["fallback"], row["attempts"], row["gates"]), ("usage", "yes", 2, 1))
+        self.assertEqual((row["usage"]["input"], row["usage"]["cache_read"], row["usage"]["reasoning"], row["usage"]["output"]),
+                         (451637, 1139456, 5484, 1598))
+        self.assertEqual(row["tag"], "v0.4.0")
+
+    def test_attach_rendered_body_reads_as_a_receipt(self):
+        row = self.by_pr()[("ranokay/factory", 110)]
+        self.assertEqual((row["status"], row["model"], row["variant"], row["fallback"], row["attempts"]),
+                         ("missing", MODEL, "max", "no", 1))
+        self.assertEqual(row["reason"], "unavailable (the harness reports no token usage)")
+
+    def test_a_receipt_heading_in_an_unknown_layout_is_malformed_not_no_receipt(self):
+        body ="<!-- factory-evidence -->\n\n### Run receipt\n\n| Worker model | `x` |\n"
+        source = MemorySource(
+            [{"repo": "ranokay/factory", "number": 48,
+              "comments": [{"created_at": "2026-11-23T10:00:00Z", "body": body}]}],
+            [],
+        )
+        rows, _, _ = ledger.collect(source)
+        self.assertEqual((rows[0]["status"], rows[0]["reason"]), ("malformed", "receipt has no model line"))
+
+    def test_marker_comment_without_a_receipt_is_no_receipt_not_malformed(self):
+        row = self.by_pr()[("ranokay/factory", 108)]
+        self.assertEqual((row["status"], row["reason"]), ("no receipt", "no receipt"))
+
     def test_unavailable_receipt_is_missing_not_zero(self):
         row = self.by_pr()[("ranokay/kumo", 7)]
         self.assertEqual(row["status"], "missing")
@@ -175,37 +202,40 @@ class FixtureSetTests(unittest.TestCase):
     def test_escaped_bug_column_is_pending_in_the_table(self):
         code, out, _ = run_cli("rows")
         self.assertEqual(code, 0)
-        self.assertEqual(out.count("pending #165"), 9)
+        self.assertEqual(out.count("pending #165"), 12)
+        self.assertIn("no receipt (listed, excluded from statistics):", out)
+        self.assertIn("ranokay/factory#108", out)
 
     def test_first_window_comparison(self):
         code, out, _ = run_cli("compare", "window:2026-11-20..2026-11-26", "window:2026-11-27..2026-11-29")
         self.assertEqual(code, 0)
         left = out.split("right:")[0]
-        self.assertIn("Runs: 5; with usage 2; missing usage 1; malformed 2", left)
-        self.assertIn("input per Run: median 514,390, range 451,637 to 577,143, n=2", left)
-        self.assertIn("cache_read per Run: median 23,166,976", left)
+        self.assertIn("Runs: 7; with usage 3; missing usage 1; malformed 2; no receipt 1", left)
+        self.assertIn("input per Run: median 451,637, range 451,637 to 577,143, n=3", left)
+        self.assertIn("cache_read per Run: median 1,139,456, range 1,139,456 to 45,194,496, n=3", left)
         self.assertIn("cache_write per Run: no Run reports it", left)
         self.assertIn("sum of input, cache read, cache write and output per Run: no Run reports all four components", left)
-        self.assertIn("attempts per Run: median 1, range 1 to 2, n=3", left)
-        self.assertIn("fallback rate: 1 of 3 (33%)", left)
+        self.assertIn("attempts per Run: median 1.5, range 1 to 2, n=4", left)
+        self.assertIn("fallback rate: 2 of 4 (50%)", left)
         self.assertIn("ranokay/factory#103: receipt has no cost line", left)
+        self.assertIn("ranokay/factory#108", left)
 
     def test_second_window_comparison(self):
         code, out, _ = run_cli("compare", "window:2026-11-20..2026-11-26", "window:2026-11-27..2026-11-29")
         right = out.split("right:")[1]
-        self.assertIn("Runs: 4; with usage 3; missing usage 1; malformed 0", right)
+        self.assertIn("Runs: 5; with usage 3; missing usage 2; malformed 0; no receipt 0", right)
         self.assertIn("input per Run: median 2,000, range 1,000 to 3,000, n=3", right)
         self.assertIn("cache_write per Run: median 200, range 200 to 200, n=1", right)
         self.assertIn("sum of input, cache read, cache write and output per Run: median 4,250, range 4,250 to 4,250, n=1", right)
-        self.assertIn("attempts per Run: median 1, range 1 to 3, n=4", right)
-        self.assertIn("fallback rate: 1 of 4 (25%)", right)
+        self.assertIn("attempts per Run: median 1, range 1 to 3, n=5", right)
+        self.assertIn("fallback rate: 1 of 5 (20%)", right)
 
     def test_two_tag_comparison(self):
         code, out, _ = run_cli("compare", "tag:v0.6.0", "tag:v0.7.0")
         left, right = out.split("right:")
         self.assertIn("Runs: 2; with usage 2; missing usage 0", left)
         self.assertIn("input per Run: median 1,500", left)
-        self.assertIn("Runs: 2; with usage 1; missing usage 1", right)
+        self.assertIn("Runs: 3; with usage 1; missing usage 2", right)
         self.assertIn("input per Run: median 3,000, range 3,000 to 3,000, n=1", right)
 
     def test_unavailable_is_excluded_from_cost_statistics(self):
