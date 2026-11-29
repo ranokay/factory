@@ -51,11 +51,19 @@ class CodexRewriteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             codex_rewrite.codex_hook(payload("git status"), str(failing))
 
-    def test_rtk_exit_one_means_no_rewrite(self) -> None:
+    def test_rtk_exit_one_means_no_rewrite_even_with_stdout(self) -> None:
         none_rule = Path(self.temporary.name) / "rtk-none"
-        none_rule.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        none_rule.write_text("#!/bin/sh\nprintf 'rtk should-not-be-used'\nexit 1\n", encoding="utf-8")
         none_rule.chmod(none_rule.stat().st_mode | stat.S_IXUSR)
         self.assertIsNone(codex_rewrite.codex_hook(payload("echo hi"), str(none_rule)))
+
+    def test_rtk_running_past_the_timeout_fails_loudly(self) -> None:
+        slow = Path(self.temporary.name) / "rtk-slow"
+        slow.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
+        slow.chmod(slow.stat().st_mode | stat.S_IXUSR)
+        with mock.patch.object(codex_rewrite, "REWRITE_TIMEOUT_SECONDS", 0.2):
+            with self.assertRaises(ValueError):
+                codex_rewrite.codex_hook(payload("git status"), str(slow))
 
     def test_unreachable_rtk_binary_fails_loudly(self) -> None:
         with self.assertRaises(ValueError):

@@ -224,8 +224,9 @@ class OutputCapTests(unittest.TestCase):
         stale.mkdir(parents=True)
         eight_days_ago = time.time() - (output_cap.RETENTION_DAYS + 1) * 86400
         os.utime(stale, (eight_days_ago, eight_days_ago))
-        with mock.patch.object(output_cap.shutil, "rmtree", side_effect=FileNotFoundError):
+        with mock.patch.object(output_cap.shutil, "rmtree", side_effect=FileNotFoundError) as remover:
             hook = output_cap.claude_hook(self.read_payload(large_text()), self.root)
+        remover.assert_called_once_with(str(stale))
         self.assertIsNotNone(hook)
         self.assertEqual(len(list(self.root.rglob("*.txt"))), 1)
 
