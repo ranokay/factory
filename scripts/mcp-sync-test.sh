@@ -144,6 +144,8 @@ setup_project() {
 	mkdir -p "$project"
 	git -C "$project" init -q
 	printf '# repo\n\nProfiles: %s\n' "$1" >"$project/AGENTS.md"
+	git -C "$project" add AGENTS.md
+	git -C "$project" -c user.name=fixture -c user.email=fixture@invalid commit -q -m fixture
 	project=$(CDPATH='' cd "$project" && pwd -P)
 }
 
@@ -486,6 +488,11 @@ case_no_references() {
 case_malformed() {
 	setup_case malformed
 	make_stubs
+	run_sync --check --registry "$case_dir/missing-registry.json"
+	[ "$code" -ne 0 ] || fail "a missing registry passed"
+	expect_contains "$output" "$case_dir/missing-registry.json"
+	expect_contains "$output" "No such file"
+	expect_not_contains "$output" "non-empty"
 	write_config claude 'not json'
 	run_sync --check
 	[ "$code" -ne 0 ] || fail "the check passed on a malformed config"
@@ -689,7 +696,7 @@ case_project_drift() {
 	[ "$code" -eq 0 ] || fail "the render did not repair the approval state: $output"
 	[ -n "$(find "$project" -name '*.backup-*' -type f | head -n 1)" ] || fail "the repair wrote no backup to test against"
 	status=$(git -C "$project" status --porcelain --untracked-files=all)
-	[ "$status" = "?? AGENTS.md" ] || fail "a repair left untracked files besides the fixture's AGENTS.md: $status"
+	[ -z "$status" ] || fail "a repair left the git status dirty: $status"
 	run_project --check
 	[ "$code" -eq 0 ] || fail "the check still reports drift: $output"
 	exclude_file
@@ -700,6 +707,12 @@ case_project_drift() {
 	run_project
 	[ "$code" -eq 0 ] || fail "the render did not restore the exclude line: $output"
 	grep -qxF /.mcp.json "$exclude" || fail "the exclude line was not restored"
+	grep -vxF '/.mcp.json.backup-*' "$exclude" >"$exclude.tmp" && mv "$exclude.tmp" "$exclude"
+	run_project --check
+	[ "$code" -ne 0 ] || fail "the check passed with a missing backup exclude line"
+	expect_contains "$output" "$exclude"
+	run_project
+	[ "$code" -eq 0 ] || fail "the render did not restore the backup exclude line: $output"
 	printf 'ok: the project check reports a missing approval or exclude and the render repairs it\n'
 }
 
@@ -715,6 +728,10 @@ case_project_exclude() {
 	if grep -qxF /opencode.json "$exclude"; then fail "an already ignored path was added to the exclude file"; fi
 	grep -qxF /.mcp.json "$exclude" || fail "an unignored path was not excluded"
 	grep -qxF '/opencode.json.backup-*' "$exclude" || fail "the backup of an already ignored config was not excluded"
+	printf '{}\n' >"$project/opencode.json.backup-test"
+	printf '{}\n' >"$project/.mcp.json.backup-test"
+	git -C "$project" check-ignore -q opencode.json.backup-test || fail "Git does not ignore a real backup of an ignored config"
+	git -C "$project" check-ignore -q .mcp.json.backup-test || fail "Git does not ignore a real backup of an excluded config"
 	cmp -s "$project/.gitignore" "$case_dir/expected-gitignore" || fail "the render edited the tracked .gitignore"
 	plain=$case_dir/plain
 	mkdir -p "$plain"
@@ -725,7 +742,7 @@ case_project_exclude() {
 	[ "$code" -eq 0 ] || fail "a non-Git project failed to render: $output"
 	expect_contains "$output" "is not a Git repository"
 	[ -f "$plain/.mcp.json" ] || fail "a non-Git project got no .mcp.json"
-	printf 'ok: the project configs are excluded locally, never edited in a tracked .gitignore\n'
+	printf 'ok: the Project MCP configs are excluded locally, never edited in a tracked .gitignore\n'
 }
 
 case_project_no_profiles() {

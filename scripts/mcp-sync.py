@@ -18,7 +18,7 @@ Usage: mcp-sync [--check] [--env [--check]] [--home PATH] [--registry PATH]
   --check          report drift without writing
   --env            read each secret from 1Password and set it in launchd
   --env --check    report which secret env vars launchd is missing
-  --project PATH   render the project MCP configs for the repository at or
+  --project PATH   render the Project MCP configs for the repository at or
                     above PATH, from the Profiles on its Profiles: line
 """
 
@@ -147,7 +147,11 @@ def validate_server(path: Path, name: str, spec: Mapping, profiles_dir: Path, sc
 
 
 def load_registry(path: Path, profiles_dir: Path = PROFILES_DIR) -> Registry:
-    data = load_json_object(path)
+    try:
+        text = path.read_text()
+    except OSError as error:
+        raise SyncError(f"{path}: {error}") from None
+    data = parse_json_object(path, text)
     servers = data.get("servers")
     if not isinstance(servers, dict) or not servers:
         raise SyncError(f"{path}: servers must be a non-empty object")
@@ -405,9 +409,9 @@ def write(path: Path, text: str, check: bool, changed: list[str]) -> None:
     os.replace(temporary, resolved)
 
 
-def load_json_object(path: Path) -> dict:
+def parse_json_object(path: Path, text: str) -> dict:
     try:
-        document = json.loads(read_or_default(path, "{}"))
+        document = json.loads(text)
     except ValueError as error:
         raise SyncError(f"{path}: {error}") from None
     if not isinstance(document, dict):
@@ -416,7 +420,7 @@ def load_json_object(path: Path) -> dict:
 
 
 def render_json(path: Path, key: str, mutate, check: bool, changed: list[str]) -> None:
-    document = load_json_object(path)
+    document = parse_json_object(path, read_or_default(path, "{}"))
     if key in document and not isinstance(document[key], dict):
         raise SyncError(f"{path}: {key} must be an object")
     desired = mutate(copy.deepcopy(document))
@@ -451,8 +455,8 @@ def project_json(document: dict, *, key: str, target: str, wanted: Mapping, scop
 
 
 def render_claude_settings(path: Path, wanted: Sequence[str], scoped_names: Set[str], check: bool, changed: list[str]) -> None:
-    document = load_json_object(path)
-    enabled = document.get("enabledMcpjsonServers", [])
+    document = parse_json_object(path, read_or_default(path, "{}"))
+    enabled =document.get("enabledMcpjsonServers", [])
     if not isinstance(enabled, list) or any(not isinstance(name, str) for name in enabled):
         raise SyncError(f"{path}: enabledMcpjsonServers must be a list of server names")
     kept = [name for name in enabled if name not in scoped_names]
@@ -506,7 +510,7 @@ def git_exclude(root: Path, rels: Sequence[str], check: bool, changed: list[str]
         capture_output=True, text=True, check=False,
     )
     if located.returncode != 0:
-        notes.append(f"note: {root} is not a Git repository, so its project MCP configs are not excluded")
+        notes.append(f"note: {root} is not a Git repository, so its Project MCP configs are not excluded")
         return
     exclude = Path(located.stdout.strip())
     if not exclude.is_absolute():
@@ -515,7 +519,8 @@ def git_exclude(root: Path, rels: Sequence[str], check: bool, changed: list[str]
     for rel in rels:
         if not git_ignores(root, git, rel):
             needed.append(f"/{rel}")
-        if not git_ignores(root, git, f"{rel}.backup-probe"):
+        backup_sample = f"{rel}.backup-sample"
+        if not git_ignores(root, git, backup_sample):
             needed.append(f"/{rel}.backup-*")
     current = read_or_default(exclude, "")
     lines = current.splitlines()
@@ -706,7 +711,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="report drift without writing")
     parser.add_argument("--env", action="store_true", help="set the secret env vars in launchd")
     parser.add_argument("--check-references", action="store_true", help="check service account access to registry secrets")
-    parser.add_argument("--project", type=Path, help="render the project MCP configs for the repository at or above PATH")
+    parser.add_argument("--project", type=Path, help="render the Project MCP configs for the repository at or above PATH")
     parser.add_argument("--home", type=Path, default=Path.home(), help="home directory to render into")
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY, help="registry to read")
     args = parser.parse_args(argv)
