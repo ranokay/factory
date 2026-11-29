@@ -313,6 +313,11 @@ class PlanTests(unittest.TestCase):
         (repo / "AGENTS.md").write_text("# Fixture\n```\nexample only\n", encoding="utf-8")
         self.assertIsNone(sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles")))
 
+    def test_an_indented_four_space_fence_is_content_not_a_closer(self) -> None:
+        repo = make_repo(self.tmp, "fence-four-space", "universal")
+        (repo / "AGENTS.md").write_text("# Fixture\n```\n    ```\nProfiles: web\n```\nProfiles: universal\n", encoding="utf-8")
+        self.assertEqual(sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles")), frozenset({"universal"}))
+
     def test_indented_and_tilde_fences_follow_commonmark(self) -> None:
         repo = make_repo(self.tmp, "fences-commonmark", "universal")
         (repo / "AGENTS.md").write_text(

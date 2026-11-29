@@ -159,7 +159,8 @@ def load_manifest(path: Path, skills: dict[str, str], known_profiles: frozenset[
     return manifest
 
 
-FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}(?!.*`)|~{3,})")
+FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 
 
 def outside_fences(agents: Path) -> str:
@@ -180,8 +181,8 @@ def outside_fences(agents: Path) -> str:
             else:
                 kept.append(line)
             continue
-        stripped = line.strip()
-        if stripped and set(stripped) == {fence[0]} and len(stripped) >= len(fence):
+        closed = FENCE_CLOSE.match(line)
+        if closed and closed.group(1)[0] == fence[0] and len(closed.group(1)) >= len(fence):
             fence = None
         else:
             region.append(line)
