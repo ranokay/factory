@@ -21,8 +21,6 @@ HEAD_CHARS = 15_000
 TAIL_CHARS = 10_000
 ERROR_CEILING_CHARS = 4 * CAP_CHARS
 RETENTION_DAYS = 7
-# Codex re-truncates a PostToolUse block reason to about 10,000 characters, keeping only head and tail, so the
-# Codex budget keeps the whole condensed reason, error lines included, inside that display.
 CODEX_CAP_CHARS = 9_000
 CODEX_HEAD_CHARS = 3_000
 CODEX_TAIL_CHARS = 2_000
@@ -45,8 +43,11 @@ def prune_old_sessions(root: Path, now: float) -> None:
         for entry in entries:
             if not entry.is_dir(follow_symlinks=False):
                 continue
-            if entry.stat(follow_symlinks=False).st_mtime < cutoff:
-                shutil.rmtree(entry.path)
+            try:
+                if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                    shutil.rmtree(entry.path)
+            except FileNotFoundError:
+                continue
 
 
 def save_full_output(root: Path, session: str, label: str, text: str) -> Path:
@@ -144,7 +145,6 @@ def claude_response(payload: dict[str, Any], root: Path, claude_root: Path = CLA
             full, path = persisted
             if len(full) > CAP_CHARS:
                 updated["stdout"] = condense(full, path)
-                # Claude substitutes its own preview while these keys remain; the condensed text names the same file.
                 updated.pop("persistedOutputPath", None)
                 updated.pop("persistedOutputSize", None)
                 changed = True

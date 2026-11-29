@@ -15,14 +15,29 @@ from typing import Any
 REWRITE_TIMEOUT_SECONDS = 3
 
 
-def rewrite(command: str, rtk: str) -> str:
-    completed = subprocess.run(  # nosec B603 -- fixed argv; the command is passed as one argument
-        [rtk, "rewrite", command],
-        capture_output=True,
-        text=True,
-        timeout=REWRITE_TIMEOUT_SECONDS,
-        check=False,
-    )
+REWRITE_EXIT_CODES = (0, 1, 2, 3)
+
+
+def rewrite(command: str, rtk: str) -> str | None:
+    try:
+        completed = subprocess.run(  # nosec B603 -- fixed argv; the command is passed as one argument
+            [rtk, "rewrite", command],
+            capture_output=True,
+            text=True,
+            timeout=REWRITE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f"rtk rewrite could not run: {error}") from error
+    if completed.returncode not in REWRITE_EXIT_CODES:
+        raise ValueError(f"rtk rewrite exited with code {completed.returncode}: {completed.stderr.strip()}")
+    if completed.returncode in (1, 3):
+        return None
+    if completed.returncode == 2:
+        message = completed.stdout.strip()
+        if message:
+            raise ValueError(f"rtk denied the command: {message}")
+        return None
     return completed.stdout.strip()
 
 

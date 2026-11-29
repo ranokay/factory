@@ -146,6 +146,20 @@ class OutputCapTests(unittest.TestCase):
         self.assertNotIn("persistedOutputPath", hook["hookSpecificOutput"]["updatedToolOutput"])
         self.assertFalse(self.root.exists())
 
+    def test_oversized_bash_stderr_is_capped_and_error_line_kept(self) -> None:
+        error = "fatal: stderr failure in the middle"
+        payload = {
+            "session_id": "session-1",
+            "tool_use_id": "toolu_5",
+            "tool_name": "Bash",
+            "tool_response": {"stdout": "", "stderr": large_text(error), "interrupted": False, "isImage": False},
+        }
+        hook = output_cap.claude_hook(payload, self.root)
+        assert hook is not None
+        updated = hook["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertIn(error, updated["stderr"])
+        self.assertEqual(updated["stdout"], "")
+
     def test_bash_persisted_output_outside_claude_data_directory_fails_loudly(self) -> None:
         claude_root = Path(self.temporary.name) / "claude"
         claude_root.mkdir()

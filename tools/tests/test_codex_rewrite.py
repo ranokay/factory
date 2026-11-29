@@ -32,8 +32,7 @@ class CodexRewriteTests(unittest.TestCase):
         self.rtk.chmod(self.rtk.stat().st_mode | stat.S_IXUSR)
 
     def test_rewritten_command_is_returned_as_updated_input_keeping_other_fields(self) -> None:
-        with mock.patch.object(codex_rewrite.shutil, "which", return_value=str(self.rtk)):
-            result = codex_rewrite.codex_hook({"tool_input": {"command": "git status", "timeout": 5}}, str(self.rtk))
+        result = codex_rewrite.codex_hook({"tool_input": {"command": "git status", "timeout": 5}}, str(self.rtk))
         self.assertEqual(
             result,
             {
@@ -44,6 +43,30 @@ class CodexRewriteTests(unittest.TestCase):
                 }
             },
         )
+
+    def test_unexpected_rtk_exit_code_is_reported_not_silently_skipped(self) -> None:
+        failing = Path(self.temporary.name) / "rtk-fail"
+        failing.write_text("#!/bin/sh\necho 'bad rule' >&2\nexit 4\n", encoding="utf-8")
+        failing.chmod(failing.stat().st_mode | stat.S_IXUSR)
+        with self.assertRaises(ValueError):
+            codex_rewrite.codex_hook(payload("git status"), str(failing))
+
+    def test_rtk_deny_with_a_message_is_reported_and_a_bare_deny_defers(self) -> None:
+        denying = Path(self.temporary.name) / "rtk-deny"
+        denying.write_text("#!/bin/sh\necho 'rm -rf is denied'\nexit 2\n", encoding="utf-8")
+        denying.chmod(denying.stat().st_mode | stat.S_IXUSR)
+        with self.assertRaises(ValueError):
+            codex_rewrite.codex_hook(payload("rm -rf x"), str(denying))
+        bare = Path(self.temporary.name) / "rtk-bare-deny"
+        bare.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+        bare.chmod(bare.stat().st_mode | stat.S_IXUSR)
+        self.assertIsNone(codex_rewrite.codex_hook(payload("rm -rf x"), str(bare)))
+
+    def test_rewrite_under_an_ask_rule_is_left_for_host_approval(self) -> None:
+        asking = Path(self.temporary.name) / "rtk-ask"
+        asking.write_text("#!/bin/sh\nprintf 'rtk git status'\nexit 3\n", encoding="utf-8")
+        asking.chmod(asking.stat().st_mode | stat.S_IXUSR)
+        self.assertIsNone(codex_rewrite.codex_hook(payload("git status"), str(asking)))
 
     def test_command_without_a_rewrite_passes_through_silently(self) -> None:
         self.assertIsNone(codex_rewrite.codex_hook(payload("echo hi"), str(self.rtk)))
