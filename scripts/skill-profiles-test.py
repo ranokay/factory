@@ -9,6 +9,7 @@ the universal, web and global cases test what sessions actually see.
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -299,6 +300,9 @@ class HookTests(unittest.TestCase):
     def test_git_worktree_add_renders_the_new_worktree_under_a_minimal_path(self) -> None:
         repo = make_repo(self.tmp, "worktree-source", "universal")
         render(repo)
+        installed = (repo / ".git" / "hooks" / "post-checkout").read_text(encoding="utf-8")
+        self.assertIn(shlex.quote(sys.executable), installed)
+        self.assertNotRegex(installed, r"(^|\s)python3\s")
         worktree = self.tmp / "worktree-new"
         minimal = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", **GIT_ENV}
         subprocess.run(

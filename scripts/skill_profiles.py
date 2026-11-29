@@ -45,7 +45,6 @@ PROFILES_LINE = re.compile(r"^Profiles:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
 
 def hook_text(interpreter: str) -> str:
-    """The post-checkout hook. It calls the interpreter by absolute path, never via PATH."""
     python = shlex.quote(interpreter)
     return f"""#!/bin/sh
 {HOOK_MARKER}
@@ -63,7 +62,6 @@ case "$1" in
 esac
 exit 0
 """
-
 
 
 class SkillProfileError(Exception):
