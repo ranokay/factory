@@ -164,8 +164,11 @@ def outside_fences(agents: Path) -> str:
     kept: list[str] = []
     fenced = False
     for line in agents.read_text(encoding="utf-8").splitlines(keepends=True):
-        if line.startswith("```"):
-            fenced = not fenced
+        if not fenced and line.startswith("```"):
+            fenced = True
+            continue
+        if fenced and line.strip() == "```":
+            fenced = False
             continue
         if not fenced:
             kept.append(line)

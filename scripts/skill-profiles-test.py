@@ -385,6 +385,18 @@ class HookTests(unittest.TestCase):
 
 
 class BootstrapTests(unittest.TestCase):
+    def test_an_ambiguous_canonical_clone_is_an_error_for_the_exit_status(self) -> None:
+        developer = self.home / "Developer"
+        for name in ("first", "second"):
+            repo = developer / name
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "remote", "add", "origin", "https://github.com/ranokay/same-repo.git")
+            git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init")
+        checkouts, errors = bootstrap.skill_profile_checkouts(self.home, GIT_BIN)
+        self.assertEqual(checkouts, [])
+        self.assertTrue(any("ambiguous canonical clone" in error for error in errors), errors)
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
         self.home = self.tmp / "home"
