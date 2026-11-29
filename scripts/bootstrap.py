@@ -7,6 +7,9 @@ Discovery paths come from the harness documentation:
   plus the deprecated $CODEX_HOME/skills root; .system is Codex-managed.
 - OpenCode: ~/.config/opencode/AGENTS.md and the skills roots
   ~/.config/opencode/skills, ~/.claude/skills and ~/.agents/skills.
+- Per-checkout Profile skill visibility: Claude Code and OpenCode project files,
+  rendered by bootstrap and by its post-checkout hook; Codex is not filtered yet
+  (#309). See docs/adr/0022-profile-scoped-skill-visibility.md.
 """
 
 from __future__ import annotations
