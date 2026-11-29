@@ -297,6 +297,11 @@ class PlanTests(unittest.TestCase):
         exclude = repo / ".git" / "info" / "exclude"
         self.assertNotIn(sp.EXCLUDE_BEGIN, exclude.read_text(encoding="utf-8") if exclude.exists() else "")
 
+    def test_an_info_string_line_inside_a_fence_does_not_close_it(self) -> None:
+        repo = make_repo(self.tmp, "fence-info", "universal")
+        (repo / "AGENTS.md").write_text("# Fixture\n```\n```bash\nProfiles: web\n```\nProfiles: universal\n", encoding="utf-8")
+        self.assertEqual(sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles")), frozenset({"universal"}))
+
     def test_an_unclosed_code_fence_is_an_error_not_a_silent_skip(self) -> None:
         repo = make_repo(self.tmp, "unclosed-fence", "universal")
         (repo / "AGENTS.md").write_text("# Fixture\n```\nProfiles: web\nProfiles: universal\n", encoding="utf-8")
@@ -385,18 +390,6 @@ class HookTests(unittest.TestCase):
 
 
 class BootstrapTests(unittest.TestCase):
-    def test_an_ambiguous_canonical_clone_is_an_error_for_the_exit_status(self) -> None:
-        developer = self.home / "Developer"
-        for name in ("first", "second"):
-            repo = developer / name
-            repo.mkdir()
-            git(repo, "init", "-q", "-b", "main")
-            git(repo, "remote", "add", "origin", "https://github.com/ranokay/same-repo.git")
-            git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init")
-        checkouts, errors = bootstrap.skill_profile_checkouts(self.home, GIT_BIN)
-        self.assertEqual(checkouts, [])
-        self.assertTrue(any("ambiguous canonical clone" in error for error in errors), errors)
-
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
         self.home = self.tmp / "home"
@@ -422,6 +415,23 @@ class BootstrapTests(unittest.TestCase):
         shutil.rmtree(worktree)
         errors = bootstrap.skill_profile_errors(self.home, apply=False)
         self.assertTrue(any("worktree path is missing" in error for error in errors), errors)
+
+
+    def test_an_ambiguous_canonical_clone_makes_bootstrap_exit_one(self) -> None:
+        developer = self.home / "Developer"
+        for name in ("first", "second"):
+            repo = developer / name
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "remote", "add", "origin", "https://github.com/ranokay/same-repo.git")
+            git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init")
+        run = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "bootstrap.py"), "--skill-profiles", "--home", str(self.home)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("ambiguous canonical clone", run.stderr)
 
 
 if __name__ == "__main__":
