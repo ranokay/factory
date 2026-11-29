@@ -45,8 +45,8 @@ Selectors (for rows --select and compare LEFT RIGHT):
 Factory tag in use: the newest ranokay/factory tag named v* whose creation date is
 at or before the evidence comment's created_at. The creation date is the annotated
 tag's tagger date; a lightweight tag, or an annotated tag without a tagger date, uses
-the tagged commit's committer date. An annotated tag that points at another tag is
-refused. A comment before the first such tag has none.
+the tagged commit's committer date. An annotated tag that points at a non-commit
+object is refused. A comment before the first such tag has none.
 
 Token cost: any "<number> <label>" pair with a known label (input, output,
 reasoning, cache read, cache write; commas allowed in numbers) is usage. A
