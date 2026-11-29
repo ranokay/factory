@@ -44,8 +44,9 @@ Selectors (for rows --select and compare LEFT RIGHT):
 
 Factory tag in use: the newest ranokay/factory tag named v* whose creation date is
 at or before the evidence comment's created_at. The creation date is the annotated
-tag's tagger date, or the tagged commit's committer date for a lightweight tag. A
-comment before the first such tag has none.
+tag's tagger date; a lightweight tag, or an annotated tag without a tagger date, uses
+the tagged commit's committer date. An annotated tag that points at another tag is
+refused. A comment before the first such tag has none.
 
 Token cost: any "<number> <label>" pair with a known label (input, output,
 reasoning, cache read, cache write; commas allowed in numbers) is usage. A
@@ -253,7 +254,9 @@ class GhSource:
         for line in refs:
             ref = json.loads(line)
             if ref["type"] == "tag":
-                annotated = json.loads(self._lines([f"repos/{FACTORY}/git/tags/{ref['sha']}", "--jq", '{date: .tagger.date, commit: .object.sha} | tojson'])[0])
+                annotated = json.loads(self._lines([f"repos/{FACTORY}/git/tags/{ref['sha']}", "--jq", '{date: .tagger.date, type: .object.type, commit: .object.sha} | tojson'])[0])
+                if annotated["type"] != "commit":
+                    raise Refused(f"tag {ref['name']} points at a {annotated['type']}; expected a commit")
                 when = annotated["date"] or self._commit_date(annotated["commit"])
             else:
                 when = self._commit_date(ref["sha"])
