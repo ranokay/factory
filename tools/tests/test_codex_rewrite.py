@@ -51,6 +51,16 @@ class CodexRewriteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             codex_rewrite.codex_hook(payload("git status"), str(failing))
 
+    def test_rtk_exit_one_means_no_rewrite(self) -> None:
+        none_rule = Path(self.temporary.name) / "rtk-none"
+        none_rule.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        none_rule.chmod(none_rule.stat().st_mode | stat.S_IXUSR)
+        self.assertIsNone(codex_rewrite.codex_hook(payload("echo hi"), str(none_rule)))
+
+    def test_unreachable_rtk_binary_fails_loudly(self) -> None:
+        with self.assertRaises(ValueError):
+            codex_rewrite.codex_hook(payload("git status"), str(Path(self.temporary.name) / "missing-rtk"))
+
     def test_rtk_deny_with_a_message_is_reported_and_a_bare_deny_defers(self) -> None:
         denying = Path(self.temporary.name) / "rtk-deny"
         denying.write_text("#!/bin/sh\necho 'rm -rf is denied'\nexit 2\n", encoding="utf-8")

@@ -158,6 +158,8 @@ class OutputCapTests(unittest.TestCase):
         assert hook is not None
         updated = hook["hookSpecificOutput"]["updatedToolOutput"]
         self.assertIn(error, updated["stderr"])
+        self.assertLess(len(updated["stderr"]), len(large_text(error)))
+        self.assertIn("full output:", updated["stderr"])
         self.assertEqual(updated["stdout"], "")
 
     def test_bash_persisted_output_outside_claude_data_directory_fails_loudly(self) -> None:
@@ -216,6 +218,16 @@ class OutputCapTests(unittest.TestCase):
         self.assertTrue(fresh_session.is_dir())
         self.assertTrue((outside / "keep.txt").is_file())
         self.assertTrue((self.root / "link").is_symlink())
+
+    def test_prune_tolerates_a_session_removed_by_a_concurrent_save(self) -> None:
+        stale = self.root / "stale-session"
+        stale.mkdir(parents=True)
+        eight_days_ago = time.time() - (output_cap.RETENTION_DAYS + 1) * 86400
+        os.utime(stale, (eight_days_ago, eight_days_ago))
+        with mock.patch.object(output_cap.shutil, "rmtree", side_effect=FileNotFoundError):
+            hook = output_cap.claude_hook(self.read_payload(large_text()), self.root)
+        self.assertIsNotNone(hook)
+        self.assertEqual(len(list(self.root.rglob("*.txt"))), 1)
 
     def test_saved_file_is_owner_only_and_outside_repository(self) -> None:
         hook = output_cap.claude_hook(self.read_payload(large_text()), self.root)
