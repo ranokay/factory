@@ -687,6 +687,9 @@ case_project_drift() {
 	expect_contains "$output" "$project/.claude/settings.local.json"
 	run_project
 	[ "$code" -eq 0 ] || fail "the render did not repair the approval state: $output"
+	[ -n "$(find "$project" -name '*.backup-*' -type f | head -n 1)" ] || fail "the repair wrote no backup to test against"
+	status=$(git -C "$project" status --porcelain --untracked-files=all)
+	expect_not_contains "$status" "backup"
 	run_project --check
 	[ "$code" -eq 0 ] || fail "the check still reports drift: $output"
 	exclude_file

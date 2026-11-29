@@ -8,8 +8,8 @@ env-var syntax, so a rendered config is safe to commit or share.
 
 A server without ``profiles`` is global and renders into each harness's user
 config. A server with ``profiles`` names Profiles under ``profiles/`` and
-renders only into the project configs of repositories whose nearest
-``AGENTS.md`` names one of them. Project configs are local files: their
+renders only into the Project MCP configs of repositories whose nearest
+``AGENTS.md`` names one of them. Project MCP configs are local files: their
 machine-specific paths are kept out of Git through the repository's local
 exclude file, and Claude Code and Codex are told to trust the project.
 
@@ -33,21 +33,22 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_REGISTRY = ROOT / "mcp.json"
-PROFILES_DIR = ROOT / "profiles"
-TARGETS = ("claude-code", "opencode", "codex")
-JSON_KEYS = {"claude-code": "mcpServers", "opencode": "mcp"}
-PROJECT_FILES = {"claude-code": ".mcp.json", "opencode": "opencode.json", "codex": ".codex/config.toml"}
-CLAUDE_SETTINGS = ".claude/settings.local.json"
+ROOT: Path = Path(__file__).resolve().parents[1]
+DEFAULT_REGISTRY: Path = ROOT / "mcp.json"
+PROFILES_DIR: Path = ROOT / "profiles"
+TARGETS: tuple[str, ...] = ("claude-code", "opencode", "codex")
+JSON_KEYS: dict[str, str] = {"claude-code": "mcpServers", "opencode": "mcp"}
+PROJECT_FILES: dict[str, str] = {"claude-code": ".mcp.json", "opencode": "opencode.json", "codex": ".codex/config.toml"}
+CLAUDE_SETTINGS: str = ".claude/settings.local.json"
 HEADER = re.compile(r"^\[([^\]]+)\]\s*$")
 PROFILE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
-OP_TIMEOUT = 60
+OP_TIMEOUT: int = 60
 
 
 class SyncError(Exception):
@@ -56,9 +57,9 @@ class SyncError(Exception):
 
 @dataclass(frozen=True)
 class Registry:
-    servers: dict
-    retired: list
-    migrated: dict = field(default_factory=dict)
+    servers: Mapping
+    retired: Sequence
+    migrated: Mapping = field(default_factory=dict)
 
     def global_servers(self) -> dict:
         return {name: spec for name, spec in self.servers.items() if "profiles" not in spec}
@@ -66,7 +67,7 @@ class Registry:
     def scoped_servers(self) -> dict:
         return {name: spec for name, spec in self.servers.items() if "profiles" in spec}
 
-    def matching(self, profiles: list[str]) -> dict:
+    def matching(self, profiles: Sequence[str]) -> dict:
         return {
             name: spec
             for name, spec in self.scoped_servers().items()
@@ -101,7 +102,7 @@ def validate_profile(name: str, profiles_dir: Path, where: str) -> None:
         raise SyncError(f"{where}: unknown Profile {name}; expected a directory under {profiles_dir}")
 
 
-def validate_server(path: Path, name: str, spec: dict, profiles_dir: Path, scoped: bool) -> None:
+def validate_server(path: Path, name: str, spec: Mapping, profiles_dir: Path, scoped: bool) -> None:
     if not isinstance(spec, dict):
         raise SyncError(f"{path}: server {name} must be an object")
     transport = spec.get("transport")
@@ -352,9 +353,9 @@ def desired_codex(text: str, registry: Registry, home: Path) -> str:
     return (body.rstrip() + "\n\n" if body.strip() else "") + blocks
 
 
-def project_codex(text: str, wanted: dict, names: set[str], home: Path, path: Path) -> str:
+def project_codex(text: str, wanted: Mapping, scoped_names: Set[str], home: Path, path: Path) -> str:
     parse_toml(text, path)
-    body = strip_codex(text, names)
+    body = strip_codex(text, scoped_names)
     blocks = codex_blocks(wanted, home)
     if not blocks:
         return body
@@ -411,14 +412,18 @@ def write(path: Path, text: str, check: bool, changed: list[str]) -> None:
     os.replace(temporary, resolved)
 
 
-def render_json(path: Path, key: str, mutate, check: bool, changed: list[str]) -> None:
-    text = read_or_default(path, "{}")
+def load_json_object(path: Path) -> dict:
     try:
-        document = json.loads(text)
+        document = json.loads(read_or_default(path, "{}"))
     except ValueError as error:
         raise SyncError(f"{path}: {error}") from None
     if not isinstance(document, dict):
         raise SyncError(f"{path}: expected a JSON object")
+    return document
+
+
+def render_json(path: Path, key: str, mutate, check: bool, changed: list[str]) -> None:
+    document = load_json_object(path)
     if key in document and not isinstance(document[key], dict):
         raise SyncError(f"{path}: {key} must be an object")
     desired = mutate(copy.deepcopy(document))
@@ -442,9 +447,9 @@ def global_json(document: dict, *, key: str, target: str, registry: Registry, ho
     return document
 
 
-def project_json(document: dict, *, key: str, target: str, wanted: dict, names: set[str], home: Path) -> dict:
+def project_json(document: dict, *, key: str, target: str, wanted: Mapping, scoped_names: Set[str], home: Path) -> dict:
     managed = document.setdefault(key, {})
-    for name in names:
+    for name in scoped_names:
         if name not in wanted:
             managed.pop(name, None)
     for name, spec in wanted.items():
@@ -452,18 +457,12 @@ def project_json(document: dict, *, key: str, target: str, wanted: dict, names: 
     return document
 
 
-def render_claude_settings(path: Path, wanted: list[str], names: set[str], check: bool, changed: list[str]) -> None:
-    text = read_or_default(path, "{}")
-    try:
-        document = json.loads(text)
-    except ValueError as error:
-        raise SyncError(f"{path}: {error}") from None
-    if not isinstance(document, dict):
-        raise SyncError(f"{path}: expected a JSON object")
+def render_claude_settings(path: Path, wanted: Sequence[str], scoped_names: Set[str], check: bool, changed: list[str]) -> None:
+    document = load_json_object(path)
     enabled = document.get("enabledMcpjsonServers", [])
     if not isinstance(enabled, list) or any(not isinstance(name, str) for name in enabled):
         raise SyncError(f"{path}: enabledMcpjsonServers must be a list of server names")
-    kept = [name for name in enabled if name not in names]
+    kept = [name for name in enabled if name not in scoped_names]
     desired = copy.deepcopy(document)
     merged = kept + [name for name in wanted if name not in kept]
     if merged:
@@ -495,7 +494,7 @@ def codex_trusted(home: Path, project: Path) -> bool:
     return isinstance(entry, dict) and entry.get("trust_level") == "trusted"
 
 
-def git_exclude(root: Path, rels: list[str], check: bool, changed: list[str], notes: list[str]) -> None:
+def git_exclude(root: Path, rels: Sequence[str], check: bool, changed: list[str], notes: list[str]) -> None:
     if not rels:
         return
     git = shutil.which("git") or "/usr/bin/git"
@@ -520,6 +519,7 @@ def git_exclude(root: Path, rels: list[str], check: bool, changed: list[str], no
         if ignored.returncode != 1:
             raise SyncError(f"{root}: git check-ignore failed for {rel}")
         needed.append(f"/{rel}")
+        needed.append(f"/{rel}.backup-*")
     current = read_or_default(exclude, "")
     lines = current.splitlines()
     missing = [line for line in needed if line not in lines]
@@ -581,18 +581,18 @@ def render_project(home: Path, registry: Registry, start: Path, check: bool) -> 
     for name, spec in registry.matching(profiles).items():
         for target in spec["targets"]:
             wanted[target][name] = spec
-    names = {target: set() for target in TARGETS}
+    scoped_names = {target: set() for target in TARGETS}
     for name, spec in registry.scoped_servers().items():
         for target in spec["targets"]:
-            names[target].add(name)
+            scoped_names[target].add(name)
     for target in ("claude-code", "opencode"):
-        mutate = partial(project_json, key=JSON_KEYS[target], target=target, wanted=wanted[target], names=names[target], home=home)
+        mutate = partial(project_json, key=JSON_KEYS[target], target=target, wanted=wanted[target], scoped_names=scoped_names[target], home=home)
         render_json(root / PROJECT_FILES[target], JSON_KEYS[target], mutate, check, changed)
     codex_path = root / PROJECT_FILES["codex"]
-    codex_text = project_codex(read_or_default(codex_path, ""), wanted["codex"], names["codex"], home, codex_path)
+    codex_text = project_codex(read_or_default(codex_path, ""), wanted["codex"], scoped_names["codex"], home, codex_path)
     if codex_path.exists() or codex_text:
         write(codex_path, codex_text, check, changed)
-    render_claude_settings(root / CLAUDE_SETTINGS, list(wanted["claude-code"]), names["claude-code"], check, changed)
+    render_claude_settings(root / CLAUDE_SETTINGS, list(wanted["claude-code"]), scoped_names["claude-code"], check, changed)
     rels = []
     if wanted["claude-code"]:
         trust_project(home, str(root.resolve()), check, changed)
