@@ -159,21 +159,34 @@ def load_manifest(path: Path, skills: dict[str, str], known_profiles: frozenset[
     return manifest
 
 
+FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
 def outside_fences(agents: Path) -> str:
-    """AGENTS.md text outside its code fences; an unclosed fence is an error, not a silent skip."""
+    """AGENTS.md text outside its code fences (CommonMark: up to 3 spaces, ``` or ~~~).
+
+    A fence that never closes hides everything after it. That is an error only when a
+    Profiles: line sits inside the unterminated region, because only then could the
+    declaration be hidden; otherwise the region declares no Profiles and is ignored.
+    """
     kept: list[str] = []
-    fenced = False
+    region: list[str] = []
+    fence: str | None = None
     for line in agents.read_text(encoding="utf-8").splitlines(keepends=True):
-        if not fenced and line.startswith("```"):
-            fenced = True
+        if fence is None:
+            opened = FENCE_OPEN.match(line)
+            if opened:
+                fence = opened.group(1)
+            else:
+                kept.append(line)
             continue
-        if fenced and line.strip() == "```":
-            fenced = False
-            continue
-        if not fenced:
-            kept.append(line)
-    if fenced:
-        raise SkillProfileError(f"{agents} has an unclosed code fence")
+        stripped = line.strip()
+        if stripped and set(stripped) == {fence[0]} and len(stripped) >= len(fence):
+            fence = None
+        else:
+            region.append(line)
+    if fence is not None and PROFILES_LINE.search("".join(region)):
+        raise SkillProfileError(f"{agents} has an unclosed code fence hiding a Profiles: line")
     return "".join(kept)
 
 

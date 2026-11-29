@@ -308,6 +308,19 @@ class PlanTests(unittest.TestCase):
         with self.assertRaisesRegex(sp.SkillProfileError, "unclosed code fence"):
             sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles"))
 
+    def test_an_unclosed_fence_with_no_profiles_line_declares_nothing(self) -> None:
+        repo = make_repo(self.tmp, "unclosed-empty", "universal")
+        (repo / "AGENTS.md").write_text("# Fixture\n```\nexample only\n", encoding="utf-8")
+        self.assertIsNone(sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles")))
+
+    def test_indented_and_tilde_fences_follow_commonmark(self) -> None:
+        repo = make_repo(self.tmp, "fences-commonmark", "universal")
+        (repo / "AGENTS.md").write_text(
+            "# Fixture\n   ```\nProfiles: web\n   ```\n~~~\nProfiles: swift\n~~~\nProfiles: universal\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles")), frozenset({"universal"}))
+
     def test_a_profiles_line_inside_a_code_fence_is_not_the_declaration(self) -> None:
         repo = make_repo(self.tmp, "fenced-profiles", "universal")
         (repo / "AGENTS.md").write_text("# Fixture\n```\nProfiles: web\n```\nProfiles: universal\n", encoding="utf-8")
