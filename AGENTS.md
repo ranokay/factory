@@ -51,6 +51,7 @@ Install tools declared in `mise.toml` without asking. For a new dev tool availab
 - OpenCode loads `~/.config/opencode/plugins/factory-secret-guard.ts`, which calls the same secret guard before every tool execution, and `factory-run-guard.ts`, which enforces the Run rules before shell tools and re-prompts an idle session while required checks are pending.
 - `tools/check_result.py` records a pass only when `mise run check` succeeds on a clean, unchanged HEAD. The push hook applies only to repositories whose `check` task invokes that recorder.
 - `skills/supervise/scripts/run-targets` records the ordered Worker/Reviewer targets in `~/.cache/factory/runs/<owner>/<repo>/<issue>/targets.json`; the fallback hook and `block-issue` read the same list.
+- `mise run bootstrap` renders each Factory project's skill visibility from its `Profiles:` line into gitignored-by-exclude files (Claude `.claude/settings.local.json`, Codex `.codex/config.toml`, OpenCode `.opencode/opencode.json`); a `post-checkout` hook renders new worktrees. See `docs/adr/0022-profile-scoped-skill-visibility.md`.
 - `tools/secret_guard.py` skips `gitleaks stdin` when its version-checked rule catalog shows no rule can match the input or its decoded segments. Other inputs, and any input above 4 KiB, run gitleaks from the Factory root, and a clean exit is final. Block messages name rule IDs, not values. Without a working gitleaks, built-in and catalog patterns block, and a clean fallback scan warns.
 
 The old `sonar-secrets` entries remain until the separately approved cutover.

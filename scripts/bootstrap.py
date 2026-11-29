@@ -12,6 +12,7 @@ Discovery paths come from the harness documentation:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import plistlib
@@ -27,6 +28,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+import skill_profiles
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL_SKILLS_FILE = ROOT / "scripts" / "tool-skills.txt"
@@ -1342,6 +1345,54 @@ def output_guard_errors(home: Path) -> list[str]:
     return errors
 
 
+def skill_profile_checkouts(home: Path) -> tuple[list[Path], list[str]]:
+    """Every worktree of each canonical clone, from canonical-clones' inventory."""
+    spec = importlib.util.spec_from_file_location("canonical_clones", ROOT / "scripts" / "canonical-clones.py")
+    if spec is None or spec.loader is None:
+        return [], ["cannot load scripts/canonical-clones.py"]
+    canonical = importlib.util.module_from_spec(spec)
+    sys.modules["canonical_clones"] = canonical
+    spec.loader.exec_module(canonical)
+    developer = home / "Developer"
+    result = canonical.inventory([home / "Downloads" / "workspaces", developer], developer)
+    checkouts: list[Path] = []
+    errors: list[str] = []
+    for entry in result["repositories"]:
+        if entry["refusal"]:
+            errors.append(f"{entry['canonical']}: {entry['refusal']}")
+            continue
+        if entry["selected"] is None:
+            continue
+        listing = subprocess.run(
+            ["git", "-C", entry["selected"], "worktree", "list", "--porcelain", "-z"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        for record in listing.split("\0"):
+            if not record.startswith("worktree "):
+                continue
+            path = Path(record[len("worktree ") :])
+            if path.is_dir():
+                checkouts.append(path)
+            else:
+                errors.append(f"{path}: worktree path is missing; run git worktree prune")
+    return list(dict.fromkeys(checkouts)), errors
+
+
+def skill_profile_errors(home: Path, *, apply: bool) -> list[str]:
+    """Render Profile-scoped skill visibility (apply), or report what is not rendered yet."""
+    checkouts, errors = skill_profile_checkouts(home)
+    changes, plan_errors = skill_profiles.plan_all(checkouts, home)
+    errors.extend(plan_errors)
+    if apply:
+        skill_profiles.apply(changes)
+        return errors
+    for path in skill_profiles.pending(changes):
+        errors.append(f"skill profiles: {display(path, home)} is not rendered; run mise run bootstrap")
+    return errors
+
+
 def discovery(home: Path) -> int:
     errors = []
     factory_agents = ROOT / "AGENTS.md"
@@ -1359,6 +1410,7 @@ def discovery(home: Path) -> int:
     errors.extend(secret_guard_errors(home))
     errors.extend(output_guard_errors(home))
     errors.extend(github_push_errors())
+    errors.extend(skill_profile_errors(home, apply=False))
     reference_check = mcp_sync(home, "--check-references")
     if reference_check.returncode != 0:
         errors.append((reference_check.stderr or reference_check.stdout).strip())
@@ -1579,6 +1631,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="write and load only the weekly verification-skill maintenance agent",
     )
+    parser.add_argument(
+        "--skill-profiles",
+        action="store_true",
+        help="render only the Profile-scoped skill visibility of every canonical clone and worktree",
+    )
     args = parser.parse_args(argv)
     home = args.home.expanduser().resolve()
     if args.check_tool_skills:
@@ -1586,6 +1643,11 @@ def main(argv: list[str] | None = None) -> int:
     if not home.is_dir():
         print(f"bootstrap: home directory does not exist: {home}", file=sys.stderr)
         return 1
+    if args.skill_profiles:
+        errors = skill_profile_errors(home, apply=True)
+        for error in errors:
+            print(f"bootstrap: {error}", file=sys.stderr)
+        return 1 if errors else 0
     if args.install_verify_agent:
         guard = worktree_guard(home)
         if guard:
@@ -1638,6 +1700,11 @@ def main(argv: list[str] | None = None) -> int:
     if not install_promotion_consolidate_agent(home):
         return 1
     if not setup_github_ssh(home):
+        return 1
+    profile_errors = skill_profile_errors(home, apply=True)
+    if profile_errors:
+        for error in profile_errors:
+            print(f"bootstrap: {error}", file=sys.stderr)
         return 1
     tools_present_before = all(skill_present(name) for name in read_tool_skills())
     errors = install_tool_skills(home)

@@ -1,0 +1,58 @@
+# Applicability of model-invocable skills to Profiles. Read by scripts/skill_profiles.py.
+#
+# A skill absent from this file is global: every session lists it. Each entry
+# lists the Profiles a skill serves; a checkout whose AGENTS.md Profiles line
+# shares none of them does not list it. Names must be Profile directories under
+# profiles/, and each skill must be model-invocable (not disable-model-invocation).
+# skills/ itself is unchanged: this file is the only place applicability lives.
+
+[skills.animate]
+profiles = ["web"]
+
+[skills.animate-expo]
+profiles = ["web"]
+
+[skills.animation-performance]
+profiles = ["web"]
+
+[skills.animation-vocabulary]
+profiles = ["web"]
+
+[skills.apple-design]
+profiles = ["web"]
+
+[skills.ask-sonner]
+profiles = ["web"]
+
+[skills.break-ui]
+profiles = ["web"]
+
+[skills.choreograph]
+profiles = ["web"]
+
+[skills.emil-design-eng]
+profiles = ["web"]
+
+[skills.find-animation-opportunities]
+profiles = ["web"]
+
+[skills.improve-animations]
+profiles = ["web"]
+
+[skills.mobile-native]
+profiles = ["web"]
+
+[skills.playwright-cli]
+profiles = ["web"]
+
+[skills.remove-animations]
+profiles = ["web"]
+
+[skills.periphery-scan]
+profiles = ["apple"]
+
+[skills.periphery-scan-setup]
+profiles = ["apple"]
+
+[skills.write-swift]
+profiles = ["apple"]
