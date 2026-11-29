@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+"""Cap oversized harness tool output and guard Codex and OpenCode output.
+
+The durable limits are in docs/output-cap.md.
+"""
 from __future__ import annotations
 
 import json

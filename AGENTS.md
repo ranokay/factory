@@ -52,7 +52,6 @@ Install tools declared in `mise.toml` without asking. For a new dev tool availab
 - `tools/check_result.py` records a pass only when `mise run check` succeeds on a clean, unchanged HEAD. The push hook applies only to repositories whose `check` task invokes that recorder.
 - `skills/supervise/scripts/run-targets` records the ordered Worker/Reviewer targets in `~/.cache/factory/runs/<owner>/<repo>/<issue>/targets.json`; the fallback hook and `block-issue` read the same list.
 - `tools/secret_guard.py` skips `gitleaks stdin` when its version-checked rule catalog shows no rule can match the input or its decoded segments. Other inputs, and any input above 4 KiB, run gitleaks from the Factory root, and a clean exit is final. Block messages name rule IDs, not values. Without a working gitleaks, built-in and catalog patterns block, and a clean fallback scan warns.
-- The output cap and Codex/OpenCode guard limits are documented in `docs/output-cap.md`.
 
 The old `sonar-secrets` entries remain until the separately approved cutover.
 
