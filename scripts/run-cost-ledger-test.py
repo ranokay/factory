@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Fixture tests for scripts/run-cost-ledger.py. Every test goes through collect() or main(); no network."""
-
 import contextlib
 import importlib.util
 import io
@@ -54,7 +52,6 @@ class MemorySource:
 
 
 def one_run(cost, **kwargs):
-    """Collect a single PR whose only evidence comment carries the given receipt."""
     source = MemorySource(
         [{"repo": "ranokay/factory", "number": 1,
           "comments": [{"created_at": "2026-11-23T10:00:00Z", "body": receipt(cost, **kwargs)}]}],

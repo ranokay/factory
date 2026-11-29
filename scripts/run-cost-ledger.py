@@ -253,11 +253,15 @@ class GhSource:
         for line in refs:
             ref = json.loads(line)
             if ref["type"] == "tag":
-                when = self._lines([f"repos/{FACTORY}/git/tags/{ref['sha']}", "--jq", ".tagger.date"])[0]
+                annotated = json.loads(self._lines([f"repos/{FACTORY}/git/tags/{ref['sha']}", "--jq", '{date: .tagger.date, commit: .object.sha} | tojson'])[0])
+                when = annotated["date"] or self._commit_date(annotated["commit"])
             else:
-                when = self._lines([f"repos/{FACTORY}/git/commits/{ref['sha']}", "--jq", ".committer.date"])[0]
+                when = self._commit_date(ref["sha"])
             tags.append((ref["name"], parse_time(when)))
         return tags
+
+    def _commit_date(self, sha):
+        return self._lines([f"repos/{FACTORY}/git/commits/{sha}", "--jq", ".committer.date"])[0]
 
 
 class FixtureSource:
