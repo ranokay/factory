@@ -471,7 +471,6 @@ class HookSpec:
 
 OUTPUT_CLAUDE_HOOKS = (HookSpec("PostToolUse", "output_cap", "claude", "*", OUTPUT_CAP_TIMEOUT, "block"),)
 OUTPUT_CODEX_HOOKS = (HookSpec("PostToolUse", "output_cap", "codex", "*", OUTPUT_CAP_TIMEOUT, None),)
-# Factory hooks must never grant permission; this rewrite hook is removed wherever bootstrap finds it.
 RETIRED_CODEX_HOOKS = (HookSpec("PreToolUse", "codex_rewrite", "codex", "Bash", OUTPUT_CAP_TIMEOUT, None),)
 
 
@@ -518,7 +517,9 @@ def strip_hooks(home: Path, settings: dict[str, object], specs: tuple[HookSpec, 
     if not isinstance(hooks, dict):
         raise ValueError("hooks must be a JSON object")
     for spec in specs:
-        groups = hooks.get(spec.event, [])
+        if spec.event not in hooks:
+            continue
+        groups = hooks[spec.event]
         if not isinstance(groups, list):
             raise ValueError(f"{spec.event} hooks must be a JSON array")
         kept = []
@@ -553,7 +554,7 @@ def render_hooks(home: Path, settings: dict[str, object], specs: tuple[HookSpec,
     strip_hooks(home, settings, specs)
     hooks = settings["hooks"]
     for spec in specs:
-        hooks[spec.event].append({"matcher": spec.matcher, "hooks": [hook_command_entry(home, spec)]})
+        hooks.setdefault(spec.event, []).append({"matcher": spec.matcher, "hooks": [hook_command_entry(home, spec)]})
 
 
 def render_secret_guard_settings(home: Path) -> str:

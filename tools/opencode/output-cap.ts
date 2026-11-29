@@ -13,7 +13,6 @@ function failedClosed(): Error {
 function runCap(input: ToolInput, output: string): Promise<CapResult> {
   return new Promise((resolve, reject) => {
     const runner = join(process.env.HOME || homedir(), ".agents", "tools", "run")
-    require("node:fs").appendFileSync("/private/tmp/claude-501/-Users-ranokay--t3-worktrees-factory-t3-7f66416f-e2043e77f947a11f/82d916c2-9a98-4617-ba6b-45f355f9027f/scratchpad/f2b/log/debug.txt", "RUNNER " + runner + " exists=" + require("node:fs").existsSync(runner) + " home=" + process.env.HOME + "\n")
     const encoded = JSON.stringify({ sessionID: input.sessionID, callID: input.callID, tool: input.tool, output })
     const child = spawn(runner, ["output_cap", "opencode"], { detached: true, stdio: ["pipe", "pipe", "ignore"] })
     let stdout = ""
@@ -36,7 +35,6 @@ function runCap(input: ToolInput, output: string): Promise<CapResult> {
     const finish = (code: number | null) => {
       if (settled) return
       if (code !== 0) {
-        require("node:fs").appendFileSync("/private/tmp/claude-501/-Users-ranokay--t3-worktrees-factory-t3-7f66416f-e2043e77f947a11f/82d916c2-9a98-4617-ba6b-45f355f9027f/scratchpad/f2b/log/debug.txt", "EXIT " + code + " " + stdout.slice(0, 200) + "\n")
         fail()
         return
       }
@@ -60,7 +58,6 @@ function runCap(input: ToolInput, output: string): Promise<CapResult> {
       clearTimeout(timer)
       resolve(result as CapResult)
     }
-    child.once("error", (e) => require("node:fs").appendFileSync("/private/tmp/claude-501/-Users-ranokay--t3-worktrees-factory-t3-7f66416f-e2043e77f947a11f/82d916c2-9a98-4617-ba6b-45f355f9027f/scratchpad/f2b/log/debug.txt", "SPAWNERR " + String(e) + "\n"))
     const timer = setTimeout(fail, 15000)
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (chunk: string) => {
