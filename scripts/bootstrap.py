@@ -1362,15 +1362,15 @@ def skill_profile_checkouts(home: Path) -> tuple[list[Path], list[str]]:
             continue
         if entry["selected"] is None:
             continue
-        listed = subprocess.run(
+        proc = subprocess.run(
             ["git", "-C", entry["selected"], "worktree", "list", "--porcelain", "-z"],
             capture_output=True,
             text=True,
         )
-        if listed.returncode != 0:
-            errors.append(f"{entry['selected']}: git worktree list failed: {listed.stderr.strip()}")
+        if proc.returncode != 0:
+            errors.append(f"{entry['selected']}: git worktree list failed: {proc.stderr.strip()}")
             continue
-        listing = listed.stdout
+        listing = proc.stdout
         for record in listing.split("\0"):
             if not record.startswith("worktree "):
                 continue

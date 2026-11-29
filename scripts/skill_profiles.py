@@ -197,7 +197,8 @@ def read_text(path: Path) -> str | None:
 def replace_block(text: str, begin: str, end: str, block: list[str]) -> str:
     lines = text.splitlines()
     if (begin in lines) != (end in lines):
-        raise SkillProfileError(f"managed block marker is missing its pair: {begin if begin in lines else end}")
+        missing = end if begin in lines else begin
+        raise SkillProfileError(f"managed block marker is missing: {missing}")
     if begin in lines and end in lines:
         start, stop = lines.index(begin), lines.index(end)
         if stop < start:

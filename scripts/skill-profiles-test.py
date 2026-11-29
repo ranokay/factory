@@ -55,7 +55,7 @@ def make_repo(parent: Path, name: str, profiles: str | None) -> Path:
     return repo
 
 
-def render(repo: Path, home: Path) -> list[str]:
+def render(repo: Path) -> list[str]:
     changes, errors = sp.plan_all([repo])
     sp.apply(changes)
     return errors
@@ -128,7 +128,7 @@ class RenderTests(unittest.TestCase):
 
     def test_universal_repo_hides_animation_skills_in_every_harness_file(self) -> None:
         repo = make_repo(self.tmp, "universal-fixture", "universal")
-        self.assertEqual(render(repo, self.home), [])
+        self.assertEqual(render(repo), [])
         self.assertFalse(visible_in(repo, "animate"))
         self.assertTrue(visible_in(repo, "tdd"))
         claude = json.loads((repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"))
@@ -139,7 +139,7 @@ class RenderTests(unittest.TestCase):
 
     def test_web_repo_lists_animation_skills_and_global_skills_in_both(self) -> None:
         repo = make_repo(self.tmp, "web-fixture", "universal web")
-        self.assertEqual(render(repo, self.home), [])
+        self.assertEqual(render(repo), [])
         self.assertTrue(visible_in(repo, "animate"))
         self.assertTrue(visible_in(repo, "tdd"))
         self.assertNotIn("animate", (repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"))
@@ -147,7 +147,7 @@ class RenderTests(unittest.TestCase):
 
     def test_repo_without_agents_is_not_a_factory_project(self) -> None:
         repo = make_repo(self.tmp, "plain-fixture", None)
-        self.assertEqual(render(repo, self.home), [])
+        self.assertEqual(render(repo), [])
         self.assertFalse((repo / sp.CLAUDE_PATH).exists())
 
     def test_profiles_line_missing_or_unknown_is_an_error(self) -> None:
@@ -160,7 +160,7 @@ class RenderTests(unittest.TestCase):
 
     def test_rendering_is_idempotent_and_leaves_no_pending_change(self) -> None:
         repo = make_repo(self.tmp, "idempotent", "universal")
-        render(repo, self.home)
+        render(repo)
         changes, errors = sp.plan_all([repo])
         self.assertEqual(errors, [])
         self.assertEqual(sp.pending(changes), [])
@@ -171,7 +171,7 @@ class RenderTests(unittest.TestCase):
         (repo / sp.CLAUDE_PATH).write_text(json.dumps({"model": "mine", "skillOverrides": {"tdd": "off"}}), encoding="utf-8")
         (repo / ".opencode").mkdir()
         (repo / sp.OPENCODE_PATH).write_text(json.dumps({"theme": "dark", "permission": {"bash": "ask"}}), encoding="utf-8")
-        self.assertEqual(render(repo, self.home), [])
+        self.assertEqual(render(repo), [])
         claude = json.loads((repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"))
         self.assertEqual(claude["model"], "mine")
         self.assertEqual(claude["skillOverrides"]["tdd"], "off")
@@ -184,7 +184,7 @@ class RenderTests(unittest.TestCase):
         repo = make_repo(self.tmp, "conflict", "universal")
         (repo / ".claude").mkdir()
         (repo / sp.CLAUDE_PATH).write_text(json.dumps({"skillOverrides": {"animate": "on"}}), encoding="utf-8")
-        errors = render(repo, self.home)
+        errors = render(repo)
         self.assertTrue(any("skillOverrides.animate is set by you" in error for error in errors))
         claude = json.loads((repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"))
         self.assertEqual(claude["skillOverrides"]["animate"], "on")
@@ -193,9 +193,9 @@ class RenderTests(unittest.TestCase):
         repo = make_repo(self.tmp, "profile-change", "universal")
         (repo / ".claude").mkdir()
         (repo / sp.CLAUDE_PATH).write_text(json.dumps({"model": "mine"}), encoding="utf-8")
-        render(repo, self.home)
+        render(repo)
         (repo / "AGENTS.md").write_text("# Fixture\nProfiles: universal web\n", encoding="utf-8")
-        self.assertEqual(render(repo, self.home), [])
+        self.assertEqual(render(repo), [])
         claude = json.loads((repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"))
         self.assertEqual(claude["model"], "mine")
         self.assertEqual(set(claude["skillOverrides"]), {"periphery-scan", "periphery-scan-setup", "write-swift"})
@@ -209,7 +209,7 @@ class RenderTests(unittest.TestCase):
         (repo / sp.CLAUDE_PATH).write_text("{}\n", encoding="utf-8")
         git(repo, "add", "-f", str(sp.CLAUDE_PATH))
         git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "track")
-        errors = render(repo, self.home)
+        errors = render(repo)
         self.assertTrue(any("tracked by git" in error for error in errors))
         self.assertEqual((repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"), "{}\n")
 
@@ -217,18 +217,31 @@ class RenderTests(unittest.TestCase):
         json_repo = make_repo(self.tmp, "invalid-json", "universal")
         (json_repo / ".claude").mkdir()
         (json_repo / sp.CLAUDE_PATH).write_text("{not json", encoding="utf-8")
-        self.assertTrue(any("not valid JSON" in error for error in render(json_repo, self.home)))
+        self.assertTrue(any("not valid JSON" in error for error in render(json_repo)))
         self.assertEqual((json_repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"), "{not json")
 
     def test_exclude_block_is_written_once_in_the_common_git_dir(self) -> None:
         repo = make_repo(self.tmp, "exclude", "universal")
-        render(repo, self.home)
-        render(repo, self.home)
+        render(repo)
+        render(repo)
         exclude = ((repo / git(repo, "rev-parse", "--git-common-dir")) / "info" / "exclude").read_text(encoding="utf-8")
         self.assertEqual(exclude.count(sp.EXCLUDE_BEGIN), 1)
         for path in sp.RENDERED:
             self.assertIn(f"/{path.as_posix()}", exclude)
         self.assertEqual(git(repo, "status", "--porcelain", "--untracked-files=all"), "")
+
+
+class BlockTests(unittest.TestCase):
+    def test_a_lone_managed_block_marker_is_an_error_and_nothing_is_written(self) -> None:
+        text = f"{sp.EXCLUDE_BEGIN}\n/.claude/settings.local.json\n"
+        with self.assertRaisesRegex(sp.SkillProfileError, "missing"):
+            sp.replace_block(text, sp.EXCLUDE_BEGIN, sp.EXCLUDE_END, ["x"])
+
+    def test_an_existing_block_is_replaced_and_removed_when_it_is_empty(self) -> None:
+        text = f"a\n{sp.EXCLUDE_BEGIN}\nold\n{sp.EXCLUDE_END}\nb\n"
+        replaced = sp.replace_block(text, sp.EXCLUDE_BEGIN, sp.EXCLUDE_END, [sp.EXCLUDE_BEGIN, "new", sp.EXCLUDE_END])
+        self.assertEqual(replaced, f"a\n{sp.EXCLUDE_BEGIN}\nnew\n{sp.EXCLUDE_END}\nb\n")
+        self.assertEqual(sp.replace_block(text, sp.EXCLUDE_BEGIN, sp.EXCLUDE_END, []), "a\nb\n")
 
 
 class HookTests(unittest.TestCase):
@@ -243,7 +256,7 @@ class HookTests(unittest.TestCase):
 
     def test_hook_is_installed_and_a_foreign_hook_is_refused(self) -> None:
         repo = make_repo(self.tmp, "hooked", "universal")
-        render(repo, self.home)
+        render(repo)
         hook = (repo / git(repo, "rev-parse", "--git-common-dir")) / "hooks" / "post-checkout"
         self.assertEqual(hook.read_text(encoding="utf-8"), sp.HOOK)
         self.assertTrue(os.access(hook, os.X_OK))
@@ -252,14 +265,14 @@ class HookTests(unittest.TestCase):
         foreign_hook = (foreign / git(foreign, "rev-parse", "--git-common-dir")) / "hooks" / "post-checkout"
         foreign_hook.parent.mkdir(parents=True, exist_ok=True)
         foreign_hook.write_text("#!/bin/sh\necho mine\n", encoding="utf-8")
-        errors = render(foreign, self.home)
+        errors = render(foreign)
         self.assertTrue(any("foreign post-checkout hook; not overwriting" in error for error in errors))
         self.assertEqual(foreign_hook.read_text(encoding="utf-8"), "#!/bin/sh\necho mine\n")
 
     def test_core_hooks_path_is_respected(self) -> None:
         repo = make_repo(self.tmp, "hooks-path", "universal")
         git(repo, "config", "core.hooksPath", ".githooks")
-        render(repo, self.home)
+        render(repo)
         self.assertEqual((repo / ".githooks" / "post-checkout").read_text(encoding="utf-8"), sp.HOOK)
         self.assertFalse(((repo / git(repo, "rev-parse", "--git-common-dir")) / "hooks" / "post-checkout").exists())
 
@@ -287,7 +300,7 @@ class HookTests(unittest.TestCase):
 
     def test_git_worktree_add_renders_the_new_worktree(self) -> None:
         repo = make_repo(self.tmp, "worktree-source", "universal")
-        render(repo, self.home)
+        render(repo)
         worktree = self.tmp / "worktree-new"
         env = {"HOME": str(self.home)}
         git(repo, "worktree", "add", "-q", str(worktree), "-b", "feature", env=env)
