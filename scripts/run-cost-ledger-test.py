@@ -58,7 +58,8 @@ def one_run(cost, **kwargs):
         [("v0.4.0", "2026-11-22T00:00:00Z")],
     )
     rows, _, _ = ledger.collect(source)
-    assert len(rows) == 1
+    if len(rows) != 1:
+        raise AssertionError(f"expected one row, got {len(rows)}")
     return rows[0]
 
 

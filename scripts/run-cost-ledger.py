@@ -5,7 +5,7 @@ import datetime as dt
 import json
 import re
 import statistics
-import subprocess
+import subprocess  # nosec B404
 import sys
 from collections import namedtuple
 from pathlib import Path
@@ -102,8 +102,7 @@ def parse_cost(text):
     return "usage", "", components
 
 
-def parse_receipt(body):
-    lines = body.splitlines()
+def receipt_start(lines):
     starts = []
     fenced = False
     for index, line in enumerate(lines):
@@ -115,7 +114,10 @@ def parse_receipt(body):
         starts = [index for index, line in enumerate(lines) if RECEIPT_HEADING.fullmatch(line)]
     if not starts:
         raise NoReceipt("no receipt")
-    start = starts[0]
+    return starts[0]
+
+
+def read_receipt_lines(lines, start):
     fields = {}
     gates = 0
     in_gates = False
@@ -140,6 +142,12 @@ def parse_receipt(body):
                     raise Refused(f"receipt repeats {key}")
                 fields[key] = match.groups()
                 break
+    return fields, gates
+
+
+def parse_receipt(body):
+    lines = body.splitlines()
+    fields, gates = read_receipt_lines(lines, receipt_start(lines))
     for key in RECEIPT_LINES:
         if key not in fields:
             raise Refused(f"receipt has no {key} line")
@@ -236,7 +244,8 @@ class GhSource:
         self.owner = owner
 
     def _lines(self, args):
-        result = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
+        command = ["gh", "api", *args]
+        result = subprocess.run(command, capture_output=True, text=True)  # nosec B603 B607  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
             raise Refused(f"gh api {' '.join(args)} failed: {detail}")
