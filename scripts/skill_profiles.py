@@ -36,7 +36,6 @@ CLAUDE_PATH = Path(".claude/settings.local.json")
 OPENCODE_PATH = Path(".opencode/opencode.json")
 RENDERED = (CLAUDE_PATH, OPENCODE_PATH)
 CLAUDE_VALUE = "user-invocable-only"
-GIT = "git"
 OPENCODE_VALUE = "deny"
 LEDGER_PATH = Path("factory") / "skill-profiles.json"
 HOOK_MARKER = "# factory:skill-profiles post-checkout"
@@ -184,25 +183,23 @@ def listing_bytes(skills: dict[str, str], hidden: frozenset[str] | set[str] = fr
     return sum(len(f"{name}: {description}\n".encode()) for name, description in skills.items() if name not in hidden)
 
 
-def git(checkout: Path, *args: str) -> str:
-    return subprocess.run(
-        [GIT, "-C", str(checkout), *args], check=True, capture_output=True, text=True
-    ).stdout.strip()
+def run_git(git_bin: str, checkout: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([git_bin, "-C", str(checkout), *args], capture_output=True, text=True)
 
 
-def git_dirs(checkout: Path) -> tuple[Path, Path]:
-    git_dir = git(checkout, "rev-parse", "--path-format=absolute", "--git-dir")
-    common = git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+def git(git_bin: str, checkout: Path, *args: str) -> str:
+    result = subprocess.run([git_bin, "-C", str(checkout), *args], check=True, capture_output=True, text=True)
+    return result.stdout.strip()
+
+
+def git_dirs(checkout: Path, git_bin: str) -> tuple[Path, Path]:
+    git_dir = git(git_bin, checkout, "rev-parse", "--path-format=absolute", "--git-dir")
+    common = git(git_bin, checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
     return Path(git_dir), Path(common)
 
 
-def is_tracked(checkout: Path, relative: Path) -> bool:
-    result = subprocess.run(
-        [GIT, "-C", str(checkout), "ls-files", "--error-unmatch", "--", str(relative)],
-        capture_output=True,
-        text=True,
-    )
-    return result.returncode == 0
+def is_tracked(checkout: Path, relative: Path, git_bin: str) -> bool:
+    return run_git(git_bin, checkout, "ls-files", "--error-unmatch", "--", str(relative)).returncode == 0
 
 
 def read_text(path: Path) -> str | None:
@@ -285,14 +282,16 @@ def read_ledger(path: Path) -> dict[str, list[str]]:
     return {"claude": list(data.get("claude", [])), "opencode": list(data.get("opencode", []))}
 
 
-def plan_checkout(checkout: Path, root: Path, tools: HookTools | None) -> tuple[list[Change], list[str]]:
+def plan_checkout(
+    checkout: Path, root: Path, git_bin: str, tools: HookTools | None
+) -> tuple[list[Change], list[str]]:
     skills = model_invocable_skills(root / "skills")
     known = profile_names(root / "profiles")
     manifest = load_manifest(root / MANIFEST_NAME, skills, known)
     profiles = checkout_profiles(checkout, known)
     if profiles is None:
         return [], []
-    git_dir, common = git_dirs(checkout)
+    git_dir, common = git_dirs(checkout, git_bin)
     ledger_path = git_dir / LEDGER_PATH
     ledger = read_ledger(ledger_path)
     hidden = hidden_skills(manifest, profiles)
@@ -301,7 +300,7 @@ def plan_checkout(checkout: Path, root: Path, tools: HookTools | None) -> tuple[
 
     def project_file(relative: Path) -> str | None:
         target = checkout / relative
-        if is_tracked(checkout, relative):
+        if is_tracked(checkout, relative, git_bin):
             errors.append(f"{relative} is tracked by git; refusing to render it")
             return None
         return read_text(target)
@@ -315,7 +314,7 @@ def plan_checkout(checkout: Path, root: Path, tools: HookTools | None) -> tuple[
     )
     errors.extend(claude_conflicts)
     claude_next = json_text(claude_doc)
-    if claude_next != claude_current and not is_tracked(checkout, CLAUDE_PATH):
+    if claude_next != claude_current and not is_tracked(checkout, CLAUDE_PATH, git_bin):
         changes.append(Change(checkout / CLAUDE_PATH, claude_next))
 
     opencode_current = project_file(OPENCODE_PATH)
@@ -327,7 +326,7 @@ def plan_checkout(checkout: Path, root: Path, tools: HookTools | None) -> tuple[
     )
     errors.extend(opencode_conflicts)
     opencode_next = json_text(opencode_doc)
-    if opencode_next != opencode_current and not is_tracked(checkout, OPENCODE_PATH):
+    if opencode_next != opencode_current and not is_tracked(checkout, OPENCODE_PATH, git_bin):
         changes.append(Change(checkout / OPENCODE_PATH, opencode_next))
 
     exclude = common / "info" / "exclude"
@@ -338,7 +337,7 @@ def plan_checkout(checkout: Path, root: Path, tools: HookTools | None) -> tuple[
         changes.append(Change(exclude, exclude_next))
 
     if tools is not None:
-        changes.append(hook_change(checkout, common, tools))
+        changes.append(hook_change(checkout, common, tools, git_bin))
 
     ledger_next = None
     if claude_owned or opencode_owned:
@@ -349,12 +348,8 @@ def plan_checkout(checkout: Path, root: Path, tools: HookTools | None) -> tuple[
     return changes, errors
 
 
-def hook_change(checkout: Path, common: Path, tools: HookTools) -> Change:
-    configured = subprocess.run(
-        [GIT, "-C", str(checkout), "config", "--path", "--get", "core.hooksPath"],
-        capture_output=True,
-        text=True,
-    )
+def hook_change(checkout: Path, common: Path, tools: HookTools, git_bin: str) -> Change:
+    configured = run_git(git_bin, checkout, "config", "--path", "--get", "core.hooksPath")
     if configured.returncode == 0 and configured.stdout.strip():
         hooks = Path(configured.stdout.strip())
         hooks = hooks if hooks.is_absolute() else checkout / hooks
@@ -368,13 +363,13 @@ def hook_change(checkout: Path, common: Path, tools: HookTools) -> Change:
 
 
 def plan_all(
-    checkouts: list[Path], root: Path = ROOT, tools: HookTools | None = None
+    checkouts: list[Path], git_bin: str, root: Path = ROOT, tools: HookTools | None = None
 ) -> tuple[dict[Path, Change], list[str]]:
     changes: dict[Path, Change] = {}
     errors: list[str] = []
     for checkout in checkouts:
         try:
-            planned, checkout_errors = plan_checkout(checkout, root, tools)
+            planned, checkout_errors = plan_checkout(checkout, root, git_bin, tools)
         except (SkillProfileError, subprocess.CalledProcessError, OSError, json.JSONDecodeError) as error:
             errors.append(f"{checkout}: {error}")
             continue
@@ -406,9 +401,7 @@ def apply(changes: dict[Path, Change]) -> None:
 
 
 def render_worktree(path: Path, git_bin: str) -> int:
-    global GIT
-    GIT = git_bin
-    changes, errors = plan_all([path.resolve()])
+    changes, errors = plan_all([path.resolve()], git_bin)
     if errors:
         for error in errors:
             print(f"skill-profiles: {error}", file=sys.stderr)
@@ -440,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     worktree = commands.add_parser("render-worktree", help="render one worktree after git creates it")
     worktree.add_argument("path", type=Path)
-    worktree.add_argument("--git", default="git", help="absolute git the hook was written with")
+    worktree.add_argument("--git", required=True, help="absolute git the hook was written with")
     measured = commands.add_parser("measure", help="listing size before and after Profile filtering")
     measured.add_argument("profiles", nargs="+")
     args = parser.parse_args(argv)

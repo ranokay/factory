@@ -1390,7 +1390,7 @@ def skill_profile_errors(home: Path, *, apply: bool) -> list[str]:
         return ["skill profiles: git is not on PATH, so the hook cannot be given an absolute git"]
     checkouts, errors = skill_profile_checkouts(home)
     changes, plan_errors = skill_profiles.plan_all(
-        checkouts, tools=skill_profiles.HookTools(interpreter=sys.executable, git=git_bin)
+        checkouts, git_bin, tools=skill_profiles.HookTools(interpreter=sys.executable, git=git_bin)
     )
     errors.extend(plan_errors)
     if apply:

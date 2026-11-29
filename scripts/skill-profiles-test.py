@@ -57,11 +57,13 @@ def make_repo(parent: Path, name: str, profiles: str | None) -> Path:
     return repo
 
 
-TOOLS = sp.HookTools(interpreter=sys.executable, git=shutil.which("git"))
+GIT_BIN = shutil.which("git")
+assert GIT_BIN is not None, "the tests need git on PATH"
+TOOLS = sp.HookTools(interpreter=sys.executable, git=GIT_BIN)
 
 
 def render(repo: Path) -> list[str]:
-    changes, errors = sp.plan_all([repo], tools=TOOLS)
+    changes, errors = sp.plan_all([repo], GIT_BIN, tools=TOOLS)
     sp.apply(changes)
     return errors
 
@@ -155,16 +157,16 @@ class RenderTests(unittest.TestCase):
 
     def test_profiles_line_missing_or_unknown_is_an_error(self) -> None:
         empty = make_repo(self.tmp, "empty-line", "")
-        errors = sp.plan_all([empty], tools=TOOLS)[1]
+        errors = sp.plan_all([empty], GIT_BIN, tools=TOOLS)[1]
         self.assertTrue(any("empty Profiles: line" in error for error in errors), errors)
         unknown = make_repo(self.tmp, "unknown-profile", "universal rust")
-        errors = sp.plan_all([unknown], tools=TOOLS)[1]
+        errors = sp.plan_all([unknown], GIT_BIN, tools=TOOLS)[1]
         self.assertTrue(any("unknown profiles" in error for error in errors))
 
     def test_rendering_is_idempotent_and_leaves_no_pending_change(self) -> None:
         repo = make_repo(self.tmp, "idempotent", "universal")
         render(repo)
-        changes, errors = sp.plan_all([repo], tools=TOOLS)
+        changes, errors = sp.plan_all([repo], GIT_BIN, tools=TOOLS)
         self.assertEqual(errors, [])
         self.assertEqual(sp.pending(changes), [])
 
