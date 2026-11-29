@@ -23,7 +23,7 @@ In an Upstream Fork, upstream's conventions, commands and contribution rules win
 
 ## Profiles
 
-Before editing a package, read `~/.agents/profiles/<name>/standards.md` for every name on the `Profiles:` line of the nearest `AGENTS.md`.
+Before editing a package, read `~/.agents/profiles/<name>/standards.md` for every name on the `Profiles:` line of the nearest `AGENTS.md`. A Profile-scoped MCP server renders into a repository's project configs with `mise run mcp:project` (ADR 0022).
 
 ## Definition of Done
 

@@ -848,6 +848,8 @@ case_mcp() {
 	[ "$(json_value "$home/.config/opencode/opencode.json" 'mcp.keep.command.0')" = keep ] || fail "bootstrap dropped an unmanaged OpenCode server"
 	grep -q '^bearer_token_env_var = "CONTEXT7_API_KEY"$' "$home/.codex/config.toml" || fail "Codex has no env reference for context7"
 	grep -q '^\[mcp_servers.keep\]$' "$home/.codex/config.toml" || fail "bootstrap dropped an unmanaged Codex server"
+	run_python -c 'import json,sys,tomllib; home=sys.argv[1]; assert "cua-driver" not in json.load(open(home+"/.claude.json"))["mcpServers"]; assert "cua-driver" not in json.load(open(home+"/.config/opencode/opencode.json"))["mcp"]; assert "cua-driver" not in tomllib.load(open(home+"/.codex/config.toml","rb"))["mcp_servers"]' "$home"
+	[ "$code" -eq 0 ] || fail "bootstrap wrote the Profile-scoped cua-driver globally: $output"
 	backups=$(backup_total)
 	[ "$backups" -ge 3 ] || fail "bootstrap did not back up each rewritten config"
 	run_bootstrap
