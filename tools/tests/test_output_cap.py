@@ -253,6 +253,14 @@ class OutputCapTests(unittest.TestCase):
         self.assertTrue(result["output"].startswith("Factory output guard:"))
         self.assertFalse(self.root.exists())
 
+    def test_claude_large_secret_is_redacted_and_never_saved(self) -> None:
+        token = github_token()
+        result = output_cap.claude_hook(self.read_payload(large_text() + f"\n{token}\n"), self.root)
+        assert result is not None
+        self.assertNotIn(token, json.dumps(result))
+        self.assertIn("Factory output guard", json.dumps(result))
+        self.assertFalse(self.root.exists())
+
     def test_codex_secret_blocks_with_rule_id_and_no_file(self) -> None:
         token = github_token()
         result = output_cap.codex_hook(codex_payload(f"printed {token}"), self.root)

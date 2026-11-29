@@ -107,9 +107,16 @@ def condense(text: str, path: Path, head: int = HEAD_CHARS, tail: int = TAIL_CHA
     return "\n".join(parts)
 
 
+def guard_message(findings: list[str]) -> str:
+    return "Factory output guard: " + ", ".join(findings)
+
+
 def cap_text(text: str, root: Path, session: str, label: str) -> str | None:
     if len(text) <= CAP_CHARS:
         return None
+    findings, _ = rule_ids(text)
+    if findings:
+        return guard_message(findings)
     return condense(text, save_full_output(root, session, label, text))
 
 
@@ -149,7 +156,8 @@ def claude_response(payload: dict[str, Any], root: Path, claude_root: Path = CLA
         if persisted is not None:
             full, path = persisted
             if len(full) > CAP_CHARS:
-                updated["stdout"] = condense(full, path)
+                findings, _ = rule_ids(full)
+                updated["stdout"] = guard_message(findings) if findings else condense(full, path)
                 updated.pop("persistedOutputPath", None)
                 updated.pop("persistedOutputSize", None)
                 changed = True
