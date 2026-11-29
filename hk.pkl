@@ -695,24 +695,69 @@ steps {
       ["run-slot"] = new Step {
         check = "sh {{root}}/skills/full-send/scripts/run-slot-test.sh"
         tests {
-          ["two slots succeed"] {
+          ["two Runs share one repo"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "two" }
             expect { code = 0 }
           }
-          ["a third repo is refused"] {
+          ["a third Run is refused by the machine cap"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "third" }
             expect { code = 0 }
           }
-          ["a second slot for the same repo is refused"] {
+          ["a second protected Run in one repo is refused"] {
             run = "check"
-            env { ["RUN_SLOT_CASE"] = "same" }
+            env { ["RUN_SLOT_CASE"] = "protected" }
+            expect { code = 0 }
+          }
+          ["a Run is refused below the disk floor"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "disk" }
+            expect { code = 0 }
+          }
+          ["a missing slot root checks its nearest existing ancestor"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "disk_path" }
             expect { code = 0 }
           }
           ["release frees a slot"] {
             run = "check"
             env { ["RUN_SLOT_CASE"] = "release" }
+            expect { code = 0 }
+          }
+          ["a legacy slot is migrated on first touch"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "legacy" }
+            expect { code = 0 }
+          }
+          ["migration does not create a phantom machine slot"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "legacy_orphan" }
+            expect { code = 0 }
+          }
+          ["a partial migration finishes and keeps the machine cap"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "legacy_partial" }
+            expect { code = 0 }
+          }
+          ["migration drops a machine ref owned by another Run"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "legacy_conflict" }
+            expect { code = 0 }
+          }
+          ["migration keeps a valid uppercase legacy machine reference"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "legacy_upper" }
+            expect { code = 0 }
+          }
+          ["an interrupted protected acquisition is recoverable"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "protected_orphan" }
+            expect { code = 0 }
+          }
+          ["release does not free a machine slot owned by another Run"] {
+            run = "check"
+            env { ["RUN_SLOT_CASE"] = "release_foreign_ref" }
             expect { code = 0 }
           }
           ["a traversal is refused"] {
@@ -1301,6 +1346,11 @@ steps {
           ["the Supervisor records ordered fallback targets"] {
             run = "check"
             env { ["MESSAGES_CASE"] = "targets" }
+            expect { code = 0 }
+          }
+          ["the rebase path runs the Gate and a delta review without an attempt"] {
+            run = "check"
+            env { ["MESSAGES_CASE"] = "rebase" }
             expect { code = 0 }
           }
         }

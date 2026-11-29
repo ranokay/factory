@@ -11,21 +11,27 @@ usage() {
 Usage: run-slot <command> [arguments]
 
 Commands:
-  acquire <owner>/<repo> <issue>   Take the repo's run slot and print its path
-  set-thread <owner>/<repo> <id>   Record the Run's live thread
-  release <owner>/<repo>           Release the repo's run slot
-  list                             Print owner/repo, issue and thread per slot
+  acquire [--protected] <owner>/<repo> <issue>   Take a Run slot and print its path
+  set-thread <owner>/<repo> <issue> <thread>     Record the Run's live thread
+  release <owner>/<repo> [issue]                 Release the Run's slot
+  list                                           Print owner/repo/issue, issue and thread per slot
 
 Slots live under $RUN_SLOT_DIR, defaulting to
 $HOME/.local/state/agent-tools/runs. The two machine slots live in
-$RUN_SLOT_DIR/.machine. The Factory allows 2 Runs per machine and 1 per
-repo.
+$RUN_SLOT_DIR/.machine. The Factory allows 2 Runs per machine and lets two Runs
+share a repo, keyed by issue; at most one Run per repo may be protected. A new
+Run needs 15 GiB free disk. Set RUN_SLOT_FREE_GIB to override the detected
+free space in tests without touching the real disk.
 EOF
 }
 
 root=${RUN_SLOT_DIR:-"$HOME/.local/state/agent-tools/runs"}
 case $root in
 -*) root=./$root ;;
+esac
+case $root in
+/*) ;;
+*) root=$PWD/$root ;;
 esac
 while [ "$root" != / ] && [ "${root%/}" != "$root" ]; do
   root=${root%/}
@@ -43,12 +49,156 @@ normalize_repo() {
 }
 
 slot_for() {
-  printf '%s/%s\n' "$root_prefix" "$(normalize_repo "$1")"
+  printf '%s/%s/%s\n' "$root_prefix" "$(normalize_repo "$1")" "$2"
 }
 
 write_value() {
   printf '%s\n' "$2" >"$1.tmp"
   mv "$1.tmp" "$1"
+}
+
+free_gib() {
+  if [ -n "${RUN_SLOT_FREE_GIB:-}" ]; then
+    printf '%s\n' "$RUN_SLOT_FREE_GIB"
+    return 0
+  fi
+  disk_path=$root
+  while [ ! -d "$disk_path" ] && [ "$disk_path" != / ]; do
+    disk_path=$(dirname "$disk_path")
+  done
+  df -Pk "$disk_path" | awk 'NR == 2 { printf "%.1f", $4 / 1048576 }'
+}
+
+require_disk() {
+  free=$(free_gib)
+  case $free in
+  '' | *[!0-9.]*) fail "invalid free-space value $free" ;;
+  esac
+  free=$(awk -v value="$free" 'BEGIN { printf "%.1f", value }')
+  if awk -v free="$free" 'BEGIN { exit !(free < 15) }'; then
+    fail "only $free GiB free, below the 15 GiB floor; run mise run gc to remove stale worktrees, evidence and caches, then retry"
+  fi
+}
+
+require_repo() {
+  [ -n "${1:-}" ] || fail "missing <owner>/<repo>"
+  valid_repo "$1" || fail "invalid repository $1"
+}
+
+require_issue() {
+  case ${1:-} in
+  '' | *[!0-9]*) fail "issue must be a number" ;;
+  esac
+}
+
+repo_slots() (
+  CDPATH='' cd "$root"
+  find . -mindepth 3 -maxdepth 3 -type d ! -name '.*' | while IFS= read -r slot; do
+    printf '%s\n' "${slot#./}"
+  done
+)
+
+reconcile_machine_ref() {
+  target=$1
+  repo=$(normalize_repo "$2")
+  issue=$3
+  [ -f "$target/machine" ] || return 0
+  candidate=$(cat "$target/machine")
+  case $candidate in
+  1 | 2) ;;
+  *)
+    rm -f "$target/machine"
+    return 0
+    ;;
+  esac
+  machine_dir=$machine_root/$candidate
+  if [ -d "$machine_dir" ]; then
+    owner_repo=
+    owner_issue=
+    if [ -f "$machine_dir/repo" ]; then
+      owner_repo=$(cat "$machine_dir/repo")
+    fi
+    if [ -f "$machine_dir/issue" ]; then
+      owner_issue=$(cat "$machine_dir/issue")
+    fi
+    if [ -z "$owner_repo" ] || [ "$owner_repo" = "$repo" ]; then
+      if [ "$owner_issue" = "$issue" ]; then
+        return 0
+      fi
+      if [ -z "$owner_issue" ]; then
+        claimed=
+        while IFS= read -r relative; do
+          other=$root_prefix/$relative
+          [ -f "$other/machine" ] || continue
+          [ "$(cat "$other/machine")" = "$candidate" ] || continue
+          normalized_relative=$(normalize_repo "${relative%/*}")/${relative##*/}
+          [ "$normalized_relative" = "$repo/$issue" ] && continue
+          claimed=1
+          break
+        done <<EOF
+$(repo_slots)
+EOF
+        if [ -z "$claimed" ]; then
+          write_value "$machine_dir/issue" "$issue"
+          return 0
+        fi
+      fi
+    fi
+  fi
+  rm -f "$target/machine"
+}
+
+migrate_legacy() (
+  [ -d "$root" ] || return 0
+  CDPATH='' cd "$root"
+  find . -mindepth 2 -maxdepth 2 -type d ! -path './.machine/*' | while IFS= read -r legacy; do
+    [ -f "$legacy/issue" ] || continue
+    issue=$(cat "$legacy/issue")
+    case $issue in
+    '' | *[!0-9]*) continue ;;
+    esac
+    target=$legacy/$issue
+    if [ -d "$target" ]; then
+      for name in machine issue thread; do
+        if [ -f "$legacy/$name" ]; then
+          if [ -f "$target/$name" ]; then
+            cmp -s "$legacy/$name" "$target/$name" || fail "conflicting legacy metadata $legacy/$name"
+          else
+            mv "$legacy/$name" "$target/$name"
+          fi
+        fi
+      done
+      rm -f "$legacy"/*.tmp
+      reconcile_machine_ref "$target" "${legacy#./}" "$issue"
+      continue
+    fi
+    mkdir "$target" || fail "cannot migrate legacy slot $legacy"
+    for name in machine issue thread; do
+      if [ -f "$legacy/$name" ]; then
+        mv "$legacy/$name" "$target/$name"
+      fi
+    done
+    reconcile_machine_ref "$target" "${legacy#./}" "$issue"
+  done
+)
+
+cleanup_slot() {
+  rmdir "$1" 2>/dev/null || true
+  repo_dir=$(dirname "$1")
+  rmdir "$repo_dir" 2>/dev/null || true
+  rmdir "$(dirname "$repo_dir")" 2>/dev/null || true
+}
+
+remove_machine_slot() {
+  slot_dir=$1
+  rm -f "$slot_dir/repo" "$slot_dir/issue" "$slot_dir"/*.tmp
+  rmdir "$slot_dir" || fail "cannot release machine slot ${slot_dir##*/}"
+}
+
+release_protected_lock() {
+  marker=$1
+  rm -f "$marker/issue" "$marker"/*.tmp
+  rmdir "$marker" || fail "cannot release the protected lock for $2"
 }
 
 claim_machine() {
@@ -67,32 +217,27 @@ claim_machine() {
 }
 
 release_machine() {
-  repo=$(normalize_repo "$1")
-  slot=$2
+  repo=$1
+  issue=$2
+  slot=$3
   if [ -f "$slot/machine" ]; then
     candidate=$(cat "$slot/machine")
-    if [ -d "$machine_root/$candidate" ]; then
-      rm -f "$machine_root/$candidate/repo" "$machine_root/$candidate"/*.tmp
-      rmdir "$machine_root/$candidate" || fail "cannot release machine slot $candidate"
+    if [ -d "$machine_root/$candidate" ] &&
+      [ -f "$machine_root/$candidate/repo" ] && [ "$(cat "$machine_root/$candidate/repo")" = "$repo" ] &&
+      [ -f "$machine_root/$candidate/issue" ] && [ "$(cat "$machine_root/$candidate/issue")" = "$issue" ]; then
+      remove_machine_slot "$machine_root/$candidate"
+      return 0
     fi
-    return 0
   fi
   for candidate in "$machine_root"/*; do
     [ -f "$candidate/repo" ] || continue
-    if [ "$(cat "$candidate/repo")" = "$repo" ]; then
-      rm -f "$candidate/repo" "$candidate"/*.tmp
-      rmdir "$candidate" || fail "cannot release machine slot ${candidate##*/}"
-      return 0
-    fi
+    [ "$(cat "$candidate/repo")" = "$repo" ] || continue
+    [ -f "$candidate/issue" ] || continue
+    [ "$(cat "$candidate/issue")" = "$issue" ] || continue
+    remove_machine_slot "$candidate"
+    return 0
   done
 }
-
-repo_slots() (
-  CDPATH='' cd "$root"
-  find . -mindepth 2 -maxdepth 2 -type d ! -path './.machine/*' | while IFS= read -r repo_slot; do
-    printf '%s\n' "${repo_slot#./}"
-  done
-)
 
 prune_machine() {
   if [ ! -d "$machine_root" ]; then
@@ -112,66 +257,131 @@ prune_machine() {
 $(repo_slots)
 EOF
     if [ -z "$referenced" ] && [ -n "$(find "$candidate" -maxdepth 0 -mmin +1 -print)" ]; then
-      rm -f "$candidate/repo" "$candidate"/*.tmp
-      rmdir "$candidate" || fail "cannot release machine slot $index"
+      remove_machine_slot "$candidate"
     fi
   done
 }
 
-require_repo() {
-  [ -n "${1:-}" ] || fail "missing <owner>/<repo>"
-  valid_repo "$1" || fail "invalid repository $1"
-}
-
 acquire() {
-  [ "$#" -eq 2 ] || fail "acquire takes <owner>/<repo> and <issue>"
+  protected=0
+  positional=
+  for argument; do
+    case $argument in
+    --protected) protected=1 ;;
+    -*) fail "unknown option $argument" ;;
+    *) positional="$positional
+$argument" ;;
+    esac
+  done
+  # shellcheck disable=SC2086 # Repo and issue arguments cannot contain whitespace.
+  set -- $positional
+  [ "$#" -eq 2 ] || fail "acquire takes [--protected] <owner>/<repo> and <issue>"
   require_repo "$1"
-  case $2 in
-  '' | *[!0-9]*) fail "issue must be a number" ;;
-  esac
-  slot=$(slot_for "$1")
-  owner_dir=$(dirname "$slot")
+  require_issue "$2"
+  repo=$(normalize_repo "$1")
+  issue=$2
+  require_disk
+  slot=$(slot_for "$repo" "$issue")
+  repo_dir=$(dirname "$slot")
+  owner_dir=$(dirname "$repo_dir")
   mkdir -p "$root" || fail "cannot create $root"
   mkdir -p "$machine_root" || fail "cannot create $machine_root"
   mkdir -p "$owner_dir" || fail "cannot create $owner_dir"
+  mkdir -p "$repo_dir" || fail "cannot create $repo_dir"
   if ! mkdir "$slot"; then
     if [ -d "$slot" ]; then
-      fail "$1 already has a Run"
+      fail "$repo issue $issue already has a Run"
     fi
     fail "cannot create $slot"
   fi
+  if [ "$protected" -eq 1 ]; then
+    if ! mkdir "$repo_dir/.protected" 2>/dev/null; then
+      cleanup_slot "$slot"
+      fail "$repo already has a protected Run"
+    fi
+    write_value "$repo_dir/.protected/issue" "$issue"
+  fi
   if ! machine=$(claim_machine); then
-    rmdir "$slot" || fail "cannot remove $slot after a failed launch"
+    if [ "$protected" -eq 1 ]; then
+      release_protected_lock "$repo_dir/.protected" "$repo"
+    fi
+    cleanup_slot "$slot"
     exit 1
   fi
   write_value "$slot/machine" "$machine"
-  write_value "$slot/issue" "$2"
-  write_value "$machine_root/$machine/repo" "$(normalize_repo "$1")"
+  write_value "$slot/issue" "$issue"
+  if [ "$protected" -eq 1 ]; then
+    : >"$slot/protected"
+  fi
+  write_value "$machine_root/$machine/repo" "$repo"
+  write_value "$machine_root/$machine/issue" "$issue"
   printf '%s\n' "$slot"
 }
 
 set_thread() {
-  [ "$#" -eq 2 ] || fail "set-thread takes <owner>/<repo> and <thread>"
+  [ "$#" -eq 3 ] || fail "set-thread takes <owner>/<repo>, <issue> and <thread>"
   require_repo "$1"
-  slot=$(slot_for "$1")
+  require_issue "$2"
+  slot=$(slot_for "$1" "$2")
   if [ ! -d "$slot" ]; then
-    fail "$1 has no Run slot"
+    fail "$1 issue $2 has no Run slot"
   fi
-  write_value "$slot/thread" "$2"
+  write_value "$slot/thread" "$3"
 }
 
 release() {
-  [ "$#" -eq 1 ] || fail "release takes <owner>/<repo>"
+  if [ "$#" -eq 1 ]; then
+    require_repo "$1"
+    repo_dir=$root_prefix/$(normalize_repo "$1")
+    if [ ! -d "$repo_dir" ]; then
+      return 0
+    fi
+    count=0
+    for candidate in "$repo_dir"/*; do
+      [ -d "$candidate" ] || continue
+      case ${candidate##*/} in
+      '' | *[!0-9]*) continue ;;
+      esac
+      issue=${candidate##*/}
+      count=$((count + 1))
+    done
+    if [ "$count" -eq 0 ]; then
+      return 0
+    fi
+    if [ "$count" -ne 1 ]; then
+      fail "$1 has $count Runs; release takes <owner>/<repo> and <issue>"
+    fi
+    set -- "$1" "$issue"
+  fi
+  [ "$#" -eq 2 ] || fail "release takes <owner>/<repo> and <issue>"
   require_repo "$1"
-  slot=$(slot_for "$1")
+  require_issue "$2"
+  repo=$(normalize_repo "$1")
+  issue=$2
+  slot=$(slot_for "$repo" "$issue")
+  repo_dir=$(dirname "$slot")
+  marker=$repo_dir/.protected
+  if [ -f "$marker/issue" ] && [ "$(cat "$marker/issue")" = "$issue" ]; then
+    clear=0
+    if [ ! -d "$slot" ] || [ -f "$slot/protected" ]; then
+      clear=1
+    fi
+    if [ -d "$slot" ] && [ ! -f "$slot/machine" ] && [ ! -f "$slot/issue" ]; then
+      clear=1
+    fi
+    if [ "$clear" -eq 1 ]; then
+      release_protected_lock "$marker" "$repo"
+    fi
+  fi
   if [ ! -d "$slot" ]; then
     return 0
   fi
-  release_machine "$1" "$slot"
-  rm -f "$slot/issue" "$slot/thread" "$slot/machine" "$slot"/*.tmp
-  rmdir "$slot" || fail "cannot release $1"
+  release_machine "$repo" "$issue" "$slot"
+  rm -f "$slot/issue" "$slot/thread" "$slot/machine" "$slot/protected" "$slot"/*.tmp
+  rmdir "$slot" || fail "cannot release $repo issue $issue"
   prune_machine
-  rmdir "$(dirname "$slot")" 2>/dev/null || true
+  rmdir "$repo_dir" 2>/dev/null || true
+  rmdir "$(dirname "$repo_dir")" 2>/dev/null || true
   rmdir "$machine_root" 2>/dev/null || true
 }
 
@@ -182,7 +392,7 @@ list() {
   fi
   repo_slots | sort | while IFS= read -r relative; do
     slot=$root_prefix/$relative
-    issue=-
+    issue=${relative##*/}
     thread=-
     if [ -f "$slot/issue" ]; then
       issue=$(cat "$slot/issue")
@@ -202,15 +412,22 @@ main() {
   cmd=$1
   shift
   case $cmd in
-  acquire) acquire "$@" ;;
-  set-thread) set_thread "$@" ;;
-  release) release "$@" ;;
-  list) list "$@" ;;
-  -h | --help) usage ;;
+  -h | --help)
+    usage
+    return 0
+    ;;
+  acquire | set-thread | release | list) ;;
   *)
     usage >&2
     exit 2
     ;;
+  esac
+  migrate_legacy
+  case $cmd in
+  acquire) acquire "$@" ;;
+  set-thread) set_thread "$@" ;;
+  release) release "$@" ;;
+  list) list "$@" ;;
   esac
 }
 

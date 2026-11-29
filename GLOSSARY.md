@@ -69,7 +69,7 @@ One issue taken from ready to merged by an Orchestrator and its Worker.
 _Avoid_: thread, session, job
 
 **Run budget**:
-The four Worker attempts a Run gets; the first three failures may be followed by another attempt, and a fourth failure makes it a Blocker.
+The four Worker attempts a Run gets; the first three failures may be followed by another attempt, and a fourth failure makes it a Blocker. A rebase onto a moved base is not a failed attempt; a failed Gate or review after it is.
 _Avoid_: retry limit, attempt counter
 
 **Sync PR**:

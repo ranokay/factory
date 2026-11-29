@@ -137,18 +137,56 @@ case_waiting() {
 	printf 'ok: PR forks wait for checks and stopped notices reject deferred waits\n'
 }
 
+case_rebase() {
+	babysit=$script_dir/../../babysit-pr/SKILL.md
+	full_send=$script_dir/../../full-send/SKILL.md
+	# shellcheck disable=SC2016 # The backticks are literal documentation text.
+	for line in \
+		'If the base branch moved, rebase onto it' \
+		'resolve conflicts' \
+		'rerun the Gate' \
+		'delta `code-review` of the resolution commits with the pre-rebase head as its fixed point' \
+		'git diff <pre-rebase head> HEAD' \
+		'The rebase is not a failed attempt; a failed Gate or review after it is'; do
+		expect_file "$messages" "$line"
+	done
+	for line in \
+		'A rebase onto a moved base is not a failed attempt' \
+		'a failed Gate or review after it is'; do
+		expect_file "$supervise" "$line"
+	done
+	for line in \
+		'rebase onto it with' \
+		'resolve conflicts against intended' \
+		'rerun the Gate' \
+		'pre-rebase head as' \
+		'git diff <pre-rebase head> HEAD'; do
+		expect_file "$babysit" "$line"
+	done
+	expect_file "$full_send" 'up to the machine cap in one pass'
+	for line in \
+		'If a Supervisor thread exists but its last message names no fork' \
+		'with an issue still in flight, end your turn' \
+		'record the stopped thread with'; do
+		expect_file "$full_send" "$line"
+	done
+	printf 'ok: the rebase path runs the Gate and a delta review without an attempt\n'
+}
+
 case ${MESSAGES_CASE:-all} in
 headers) case_headers ;;
 objection) case_objection ;;
 skill) case_skill ;;
 targets) case_targets ;;
 waiting) case_waiting ;;
+rebase) case_rebase ;;
 all)
 	case_headers
 	case_objection
 	case_skill
 	case_targets
 	case_waiting
+	case_rebase
 	;;
 *)
 	printf 'unknown case: %s\n' "$MESSAGES_CASE" >&2
