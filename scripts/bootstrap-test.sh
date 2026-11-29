@@ -1581,6 +1581,82 @@ case_all() {
 	case_launchd
 }
 
+case_output_cap() {
+	setup_case output-cap
+	mkdir -p "$home/.config/opencode/plugins" "$home/.codex" "$home/.claude"
+	printf 'keep rtk\n' >"$home/.config/opencode/plugins/rtk.ts"
+	run_python - "$home" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+home = Path(sys.argv[1])
+settings = {
+	"hooks": {
+		"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-post"}]}],
+	},
+}
+(home / ".claude" / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
+sonar = f"{home}/.codex/hooks/sonar-secrets/build-scripts"
+codex = {
+	"hooks": {
+		"UserPromptSubmit": [{"matcher": "*", "hooks": [{"type": "command", "command": f"'{sonar}/prompt-secrets.sh'", "timeout": 60}]}],
+		"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-pre", "timeout": 5}]}],
+	},
+}
+(home / ".codex" / "hooks.json").write_text(json.dumps(codex, indent=2) + "\n")
+PY
+	[ "$code" -eq 0 ] || fail "cannot seed hooks: $output"
+	run_bootstrap
+	[ "$code" -eq 0 ] || fail "bootstrap failed: $output"
+	[ "$(readlink "$home/.config/opencode/plugins/factory-output-cap.ts")" = "$home/.agents/tools/opencode/output-cap.ts" ] || fail "bootstrap did not link the OpenCode output cap plugin"
+	[ "$(cat "$home/.config/opencode/plugins/rtk.ts")" = 'keep rtk' ] || fail "bootstrap changed the existing rtk plugin"
+	run_python - "$home" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+home = Path(sys.argv[1])
+runner = f"{home}/.agents/tools/run"
+claude = json.loads((home / ".claude" / "settings.json").read_text())
+post = claude["hooks"]["PostToolUse"]
+assert post[0] == {"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-post"}]}, post
+assert post[1] == {
+	"matcher": "*",
+	"hooks": [{"type": "command", "command": f"{runner} output_cap claude", "timeout": 15, "onFailure": "block"}],
+}, post
+codex = json.loads((home / ".codex" / "hooks.json").read_text())
+assert codex["hooks"]["PreToolUse"] == [{"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-pre", "timeout": 5}]}]
+assert codex["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"].endswith("prompt-secrets.sh'")
+assert codex["hooks"]["PostToolUse"] == [
+	{"matcher": "*", "hooks": [{"type": "command", "command": f"{runner} output_cap codex", "timeout": 15}]}
+], codex
+print("ok")
+PY
+	[ "$code" -eq 0 ] || fail "bootstrap did not preserve or add the output cap hooks: $output"
+	before=$(cksum "$home/.codex/hooks.json")
+	run_bootstrap
+	[ "$code" -eq 0 ] || fail "second bootstrap failed: $output"
+	[ "$before" = "$(cksum "$home/.codex/hooks.json")" ] || fail "second bootstrap rewrote the Codex hooks"
+	run_discovery
+	[ "$code" -eq 0 ] || fail "bootstrap:check reports the fresh output cap as drift: $output"
+	run_python - "$home" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1]) / ".codex" / "hooks.json"
+doc = json.loads(path.read_text())
+doc["hooks"]["PostToolUse"][0]["hooks"][0]["command"] = "stale-output-cap"
+path.write_text(json.dumps(doc, indent=2) + "\n")
+PY
+	run_discovery
+	[ "$code" -ne 0 ] || fail "bootstrap:check did not report a changed Codex output cap entry"
+	expect_contains "$output" "Factory output cap"
+	expect_contains "$output" "/hooks"
+	printf 'ok: bootstrap installs and preserves the output cap hooks and reports drift\n'
+}
+
 case $case_name in
 unreadable-references) case_unreadable_references ;;
 push-history) case_push_history ;;
@@ -1598,6 +1674,7 @@ codex) case_codex ;;
 env) case_env ;;
 hooks) case_hooks ;;
 secret-guard) case_secret_guard ;;
+output-cap) case_output_cap ;;
 secret-guard-refusal) case_secret_guard_refusal ;;
 secret-guard-disabled) case_secret_guard_disabled ;;
 secret-guard-version) case_secret_guard_version ;;

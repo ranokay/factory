@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import secrets
+import string
+import stat
+import subprocess  # nosec B404 -- the fixture drives the local hook entry point
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS))
+
+import output_cap  # noqa: E402
+
+CAP = output_cap.CAP_CHARS
+
+
+def clean_lines(count: int, width: int = 60) -> str:
+    return "\n".join(f"ok line {index:06d} " + "x" * width for index in range(count))
+
+
+def large_text(error: str | None = None) -> str:
+    text = clean_lines(2_000)
+    if error is not None:
+        text += "\n" + error + "\n" + clean_lines(2_000)
+    return text
+
+
+def github_token() -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "ghp_" + "".join(secrets.choice(alphabet) for _ in range(36))
+
+
+class OutputCapTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name) / "tool-output"
+
+    def read_payload(self, text: str, tool: str = "Read") -> dict:
+        return {
+            "session_id": "session-1",
+            "tool_use_id": "toolu_1",
+            "tool_name": tool,
+            "tool_response": {"type": "text", "file": {"filePath": "/x", "content": text, "numLines": 1, "startLine": 1, "totalLines": 1, "truncatedByTokenCap": False}},
+        }
+
+    def test_threshold_is_thirty_thousand_chars(self) -> None:
+        self.assertEqual(output_cap.CAP_CHARS, 30_000)
+
+    def test_oversized_read_is_replaced_and_keeps_head_tail_and_full_file(self) -> None:
+        text = large_text()
+        self.assertGreater(len(text), CAP)
+        hook = output_cap.claude_hook(self.read_payload(text), self.root)
+        assert hook is not None
+        updated = hook["hookSpecificOutput"]["updatedToolOutput"]
+        content = updated["file"]["content"]
+        self.assertEqual(hook["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+        self.assertLess(len(content), len(text))
+        self.assertIn("ok line 000000", content)
+        self.assertIn("ok line 001999", content)
+        saved = [path for path in self.root.rglob("*.txt")]
+        self.assertEqual(len(saved), 1)
+        self.assertIn(str(saved[0]), content)
+        self.assertEqual(saved[0].read_text(encoding="utf-8"), text)
+
+    def test_normal_sized_read_is_untouched(self) -> None:
+        self.assertIsNone(output_cap.claude_hook(self.read_payload("short file\n"), self.root))
+        self.assertFalse(self.root.exists())
+
+    def test_error_line_from_elided_middle_is_kept(self) -> None:
+        error = "ERROR: database migration 7 failed at row 12"
+        hook = output_cap.claude_hook(self.read_payload(large_text(error)), self.root)
+        assert hook is not None
+        self.assertIn(error, hook["hookSpecificOutput"]["updatedToolOutput"]["file"]["content"])
+
+    def test_oversized_mcp_result_is_replaced_and_error_line_kept(self) -> None:
+        error = "Traceback (most recent call last): boom"
+        text = large_text(error)
+        payload = {
+            "session_id": "session-1",
+            "tool_use_id": "toolu_2",
+            "tool_name": "mcp__big__big_text",
+            "tool_response": [{"type": "text", "text": text}],
+        }
+        hook = output_cap.claude_hook(payload, self.root)
+        assert hook is not None
+        blocks = hook["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertEqual(blocks[0]["type"], "text")
+        self.assertIn(error, blocks[0]["text"])
+        self.assertLess(len(blocks[0]["text"]), len(text))
+
+    def test_bash_stdout_past_the_cap_is_replaced_and_error_kept(self) -> None:
+        error = "FAILED tests/test_x.py::test_case - AssertionError"
+        payload = {
+            "session_id": "session-1",
+            "tool_use_id": "toolu_3",
+            "tool_name": "Bash",
+            "tool_response": {"stdout": large_text(error), "stderr": "", "interrupted": False, "isImage": False},
+        }
+        hook = output_cap.claude_hook(payload, self.root)
+        assert hook is not None
+        updated = hook["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertIn(error, updated["stdout"])
+        self.assertEqual(updated["stderr"], "")
+        self.assertFalse(updated["interrupted"])
+
+    def test_bash_persisted_output_is_condensed_from_claude_file_without_a_copy(self) -> None:
+        claude_root = Path(self.temporary.name) / "claude"
+        persisted = claude_root / "projects" / "p" / "tool-results" / "b1.txt"
+        persisted.parent.mkdir(parents=True)
+        error = "FAILED tests/test_y.py::test_z - AssertionError"
+        persisted.write_text(large_text(error), encoding="utf-8")
+        payload = {
+            "session_id": "session-1",
+            "tool_use_id": "toolu_4",
+            "tool_name": "Bash",
+            "tool_response": {
+                "stdout": "preview only",
+                "stderr": "",
+                "interrupted": False,
+                "isImage": False,
+                "persistedOutputPath": str(persisted),
+                "persistedOutputSize": persisted.stat().st_size,
+            },
+        }
+        hook = output_cap.claude_hook(payload, self.root, claude_root)
+        assert hook is not None
+        stdout = hook["hookSpecificOutput"]["updatedToolOutput"]["stdout"]
+        self.assertIn(error, stdout)
+        self.assertIn(str(persisted), stdout)
+        self.assertFalse(self.root.exists())
+
+    def test_bash_persisted_output_outside_claude_data_directory_fails_loudly(self) -> None:
+        claude_root = Path(self.temporary.name) / "claude"
+        claude_root.mkdir()
+        outside = Path(self.temporary.name) / "elsewhere.txt"
+        outside.write_text(large_text(), encoding="utf-8")
+        payload = {
+            "session_id": "s",
+            "tool_use_id": "t",
+            "tool_name": "Bash",
+            "tool_response": {"stdout": "preview", "stderr": "", "persistedOutputPath": str(outside)},
+        }
+        with self.assertRaises(ValueError):
+            output_cap.claude_hook(payload, self.root, claude_root)
+
+    def test_unknown_shape_passes_through_without_replacement(self) -> None:
+        payload = {"session_id": "s", "tool_use_id": "t", "tool_name": "Grep", "tool_response": {"matches": [clean_lines(2_000)]}}
+        self.assertIsNone(output_cap.claude_hook(payload, self.root))
+
+    def test_mcp_result_with_non_text_block_passes_through(self) -> None:
+        payload = {"session_id": "s", "tool_use_id": "t", "tool_name": "mcp__x__y", "tool_response": [{"type": "image", "data": clean_lines(2_000)}]}
+        self.assertIsNone(output_cap.claude_hook(payload, self.root))
+
+    def test_error_lines_past_the_ceiling_keep_first_and_last_with_explicit_marker(self) -> None:
+        errors = [f"error {index:07d} " + "e" * 200 for index in range(2_000)]
+        text = clean_lines(1_000) + "\n" + "\n".join(errors) + "\n" + clean_lines(1_000)
+        hook = output_cap.claude_hook(self.read_payload(text), self.root)
+        assert hook is not None
+        content = hook["hookSpecificOutput"]["updatedToolOutput"]["file"]["content"]
+        saved = next(self.root.rglob("*.txt"))
+        marker = [line for line in content.splitlines() if "more error lines elided" in line]
+        self.assertEqual(len(marker), 1)
+        elided = int(marker[0].split(" more ")[0].lstrip("["))
+        kept = [line for line in content.splitlines() if line.startswith("error ")]
+        self.assertEqual(len(kept) + elided, len(errors))
+        self.assertIn(errors[0], kept)
+        self.assertIn(errors[-1], kept)
+        self.assertIn(str(saved), marker[0])
+
+    def test_saved_file_is_owner_only_and_outside_repository(self) -> None:
+        hook = output_cap.claude_hook(self.read_payload(large_text()), self.root)
+        assert hook is not None
+        saved = next(self.root.rglob("*.txt"))
+        self.assertEqual(stat.S_IMODE(os.stat(saved).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(saved.parent).st_mode), 0o700)
+        self.assertNotIn(TOOLS.parent, saved.parents)
+
+    def test_opencode_replaces_output_and_names_the_saved_file(self) -> None:
+        result = output_cap.opencode_hook({"sessionID": "s", "callID": "c1", "output": large_text()}, self.root)
+        self.assertIn("output capped", result["output"])
+        self.assertIn(str(next(self.root.rglob("*.txt"))), result["output"])
+
+    def test_opencode_small_output_is_returned_unchanged(self) -> None:
+        self.assertEqual(output_cap.opencode_hook({"sessionID": "s", "callID": "c", "output": "ok\n"}, self.root), {"output": "ok\n"})
+
+    def test_opencode_secret_replaces_output_and_writes_no_file(self) -> None:
+        token = github_token()
+        result = output_cap.opencode_hook({"sessionID": "s", "callID": "c", "output": f"leak {token}\n" + large_text()}, self.root)
+        self.assertNotIn(token, result["output"])
+        self.assertTrue(result["output"].startswith("Factory output guard:"))
+        self.assertFalse(self.root.exists())
+
+    def test_codex_secret_blocks_with_rule_id_and_no_file(self) -> None:
+        token = github_token()
+        result = output_cap.codex_hook({"tool_response": f"printed {token}"})
+        assert result is not None
+        self.assertEqual(result["decision"], "block")
+        self.assertNotIn(token, result["reason"])
+        self.assertFalse(self.root.exists())
+
+    def test_codex_clean_large_output_is_never_condensed(self) -> None:
+        self.assertIsNone(output_cap.codex_hook({"tool_response": large_text()}))
+
+    def test_codex_missing_tool_response_fails_loudly(self) -> None:
+        with self.assertRaises(ValueError):
+            output_cap.codex_hook({"tool_name": "Bash"})
+
+    def test_cli_reads_payload_and_writes_claude_replacement(self) -> None:
+        home = Path(self.temporary.name) / "home"
+        env = dict(os.environ, HOME=str(home))
+        payload = json.dumps(self.read_payload(large_text()))
+        completed = subprocess.run(
+            [sys.executable, str(TOOLS / "output_cap.py"), "claude"],
+            input=payload.encode(),
+            capture_output=True,
+            env=env,
+            check=False,
+        )  # nosec B603 -- fixed interpreter and script path
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        output = json.loads(completed.stdout)
+        self.assertIn("updatedToolOutput", output["hookSpecificOutput"])
+        self.assertTrue((home / ".cache" / "factory" / "tool-output").is_dir())
+
+    def test_unknown_mode_is_rejected(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(output_cap.main(["gemini"], stdin=io.StringIO("{}")), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
