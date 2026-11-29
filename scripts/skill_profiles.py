@@ -36,6 +36,7 @@ CLAUDE_PATH = Path(".claude/settings.local.json")
 OPENCODE_PATH = Path(".opencode/opencode.json")
 RENDERED = (CLAUDE_PATH, OPENCODE_PATH)
 CLAUDE_VALUE = "user-invocable-only"
+GIT = "git"
 OPENCODE_VALUE = "deny"
 LEDGER_PATH = Path("factory") / "skill-profiles.json"
 HOOK_MARKER = "# factory:skill-profiles post-checkout"
@@ -44,8 +45,17 @@ EXCLUDE_END = "# <<< factory skill-profiles <<<"
 PROFILES_LINE = re.compile(r"^Profiles:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
 
-def hook_text(interpreter: str) -> str:
-    python = shlex.quote(interpreter)
+@dataclass(frozen=True)
+class HookTools:
+    """Absolute paths the hook bakes in, so a render never depends on PATH."""
+
+    interpreter: str
+    git: str
+
+
+def hook_text(tools: HookTools) -> str:
+    python = shlex.quote(tools.interpreter)
+    git_bin = shlex.quote(tools.git)
     return f"""#!/bin/sh
 {HOOK_MARKER}
 # Renders Profile-scoped skill visibility for a worktree git just created.
@@ -54,7 +64,7 @@ case "$1" in
 *[!0]*) ;;
 *)
     if [ "$3" = 1 ]; then
-        if ! {python} "$HOME/.agents/scripts/skill_profiles.py" render-worktree "$(pwd -P)"; then
+        if ! {python} "$HOME/.agents/scripts/skill_profiles.py" render-worktree --git {git_bin} "$(pwd -P)"; then
             echo "factory: skill visibility was not rendered for $(pwd -P)" >&2
         fi
     fi
@@ -176,7 +186,7 @@ def listing_bytes(skills: dict[str, str], hidden: frozenset[str] | set[str] = fr
 
 def git(checkout: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(checkout), *args], check=True, capture_output=True, text=True
+        [GIT, "-C", str(checkout), *args], check=True, capture_output=True, text=True
     ).stdout.strip()
 
 
@@ -188,7 +198,7 @@ def git_dirs(checkout: Path) -> tuple[Path, Path]:
 
 def is_tracked(checkout: Path, relative: Path) -> bool:
     result = subprocess.run(
-        ["git", "-C", str(checkout), "ls-files", "--error-unmatch", "--", str(relative)],
+        [GIT, "-C", str(checkout), "ls-files", "--error-unmatch", "--", str(relative)],
         capture_output=True,
         text=True,
     )
@@ -275,7 +285,7 @@ def read_ledger(path: Path) -> dict[str, list[str]]:
     return {"claude": list(data.get("claude", [])), "opencode": list(data.get("opencode", []))}
 
 
-def plan_checkout(checkout: Path, root: Path, interpreter: str | None) -> tuple[list[Change], list[str]]:
+def plan_checkout(checkout: Path, root: Path, tools: HookTools | None) -> tuple[list[Change], list[str]]:
     skills = model_invocable_skills(root / "skills")
     known = profile_names(root / "profiles")
     manifest = load_manifest(root / MANIFEST_NAME, skills, known)
@@ -327,8 +337,8 @@ def plan_checkout(checkout: Path, root: Path, interpreter: str | None) -> tuple[
     if exclude_next != exclude_current:
         changes.append(Change(exclude, exclude_next))
 
-    if interpreter is not None:
-        changes.append(hook_change(checkout, common, interpreter))
+    if tools is not None:
+        changes.append(hook_change(checkout, common, tools))
 
     ledger_next = None
     if claude_owned or opencode_owned:
@@ -339,9 +349,9 @@ def plan_checkout(checkout: Path, root: Path, interpreter: str | None) -> tuple[
     return changes, errors
 
 
-def hook_change(checkout: Path, common: Path, interpreter: str) -> Change:
+def hook_change(checkout: Path, common: Path, tools: HookTools) -> Change:
     configured = subprocess.run(
-        ["git", "-C", str(checkout), "config", "--path", "--get", "core.hooksPath"],
+        [GIT, "-C", str(checkout), "config", "--path", "--get", "core.hooksPath"],
         capture_output=True,
         text=True,
     )
@@ -354,17 +364,17 @@ def hook_change(checkout: Path, common: Path, interpreter: str) -> Change:
     current = read_text(path)
     if current is not None and HOOK_MARKER not in current:
         raise SkillProfileError(f"{path} is a foreign post-checkout hook; not overwriting it")
-    return Change(path, hook_text(interpreter), True)
+    return Change(path, hook_text(tools), True)
 
 
 def plan_all(
-    checkouts: list[Path], root: Path = ROOT, interpreter: str | None = None
+    checkouts: list[Path], root: Path = ROOT, tools: HookTools | None = None
 ) -> tuple[dict[Path, Change], list[str]]:
     changes: dict[Path, Change] = {}
     errors: list[str] = []
     for checkout in checkouts:
         try:
-            planned, checkout_errors = plan_checkout(checkout, root, interpreter)
+            planned, checkout_errors = plan_checkout(checkout, root, tools)
         except (SkillProfileError, subprocess.CalledProcessError, OSError, json.JSONDecodeError) as error:
             errors.append(f"{checkout}: {error}")
             continue
@@ -395,7 +405,9 @@ def apply(changes: dict[Path, Change]) -> None:
             change.path.chmod(0o755)
 
 
-def render_worktree(path: Path) -> int:
+def render_worktree(path: Path, git_bin: str) -> int:
+    global GIT
+    GIT = git_bin
     changes, errors = plan_all([path.resolve()])
     if errors:
         for error in errors:
@@ -428,11 +440,12 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     worktree = commands.add_parser("render-worktree", help="render one worktree after git creates it")
     worktree.add_argument("path", type=Path)
+    worktree.add_argument("--git", default="git", help="absolute git the hook was written with")
     measured = commands.add_parser("measure", help="listing size before and after Profile filtering")
     measured.add_argument("profiles", nargs="+")
     args = parser.parse_args(argv)
     if args.command == "render-worktree":
-        return render_worktree(args.path)
+        return render_worktree(args.path, args.git)
     for line in measure(ROOT, args.profiles):
         print(line)
     return 0

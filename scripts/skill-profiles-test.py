@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -56,8 +57,11 @@ def make_repo(parent: Path, name: str, profiles: str | None) -> Path:
     return repo
 
 
+TOOLS = sp.HookTools(interpreter=sys.executable, git=shutil.which("git"))
+
+
 def render(repo: Path) -> list[str]:
-    changes, errors = sp.plan_all([repo], interpreter=sys.executable)
+    changes, errors = sp.plan_all([repo], tools=TOOLS)
     sp.apply(changes)
     return errors
 
@@ -151,16 +155,16 @@ class RenderTests(unittest.TestCase):
 
     def test_profiles_line_missing_or_unknown_is_an_error(self) -> None:
         empty = make_repo(self.tmp, "empty-line", "")
-        errors = sp.plan_all([empty], interpreter=sys.executable)[1]
+        errors = sp.plan_all([empty], tools=TOOLS)[1]
         self.assertTrue(any("empty Profiles: line" in error for error in errors), errors)
         unknown = make_repo(self.tmp, "unknown-profile", "universal rust")
-        errors = sp.plan_all([unknown], interpreter=sys.executable)[1]
+        errors = sp.plan_all([unknown], tools=TOOLS)[1]
         self.assertTrue(any("unknown profiles" in error for error in errors))
 
     def test_rendering_is_idempotent_and_leaves_no_pending_change(self) -> None:
         repo = make_repo(self.tmp, "idempotent", "universal")
         render(repo)
-        changes, errors = sp.plan_all([repo], interpreter=sys.executable)
+        changes, errors = sp.plan_all([repo], tools=TOOLS)
         self.assertEqual(errors, [])
         self.assertEqual(sp.pending(changes), [])
 
@@ -257,7 +261,7 @@ class HookTests(unittest.TestCase):
         repo = make_repo(self.tmp, "hooked", "universal")
         render(repo)
         hook = (repo / git(repo, "rev-parse", "--git-common-dir")) / "hooks" / "post-checkout"
-        self.assertEqual(hook.read_text(encoding="utf-8"), sp.hook_text(sys.executable))
+        self.assertEqual(hook.read_text(encoding="utf-8"), sp.hook_text(TOOLS))
         self.assertTrue(os.access(hook, os.X_OK))
 
         foreign = make_repo(self.tmp, "foreign", "universal")
@@ -272,12 +276,12 @@ class HookTests(unittest.TestCase):
         repo = make_repo(self.tmp, "hooks-path", "universal")
         git(repo, "config", "core.hooksPath", ".githooks")
         render(repo)
-        self.assertEqual((repo / ".githooks" / "post-checkout").read_text(encoding="utf-8"), sp.hook_text(sys.executable))
+        self.assertEqual((repo / ".githooks" / "post-checkout").read_text(encoding="utf-8"), sp.hook_text(TOOLS))
         self.assertFalse(((repo / git(repo, "rev-parse", "--git-common-dir")) / "hooks" / "post-checkout").exists())
 
     def run_hook(self, cwd: Path, *args: str, home: Path | None = None) -> subprocess.CompletedProcess:
         env = {**os.environ, "HOME": str(home or self.home)}
-        return subprocess.run(["sh", "-c", sp.hook_text(sys.executable), "hook", *args], cwd=cwd, env=env, capture_output=True, text=True)
+        return subprocess.run(["sh", "-c", sp.hook_text(TOOLS), "hook", *args], cwd=cwd, env=env, capture_output=True, text=True)
 
     def test_hook_renders_on_creation_only_and_never_fails(self) -> None:
         repo = make_repo(self.tmp, "hook-run", "universal")
@@ -302,6 +306,7 @@ class HookTests(unittest.TestCase):
         render(repo)
         installed = (repo / ".git" / "hooks" / "post-checkout").read_text(encoding="utf-8")
         self.assertIn(shlex.quote(sys.executable), installed)
+        self.assertIn(shlex.quote(TOOLS.git), installed)
         self.assertNotRegex(installed, r"(^|\s)python3\s")
         worktree = self.tmp / "worktree-new"
         minimal = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", **GIT_ENV}
