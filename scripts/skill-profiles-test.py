@@ -425,7 +425,7 @@ class BootstrapTests(unittest.TestCase):
             git(repo, "init", "-q", "-b", "main")
             git(repo, "remote", "add", "origin", "https://github.com/ranokay/same-repo.git")
             git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init")
-        run = subprocess.run(
+        run = subprocess.run(  # nosec B603  # noqa: S603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list, no shell; sys.executable runs this checkout's bootstrap.py against a fixture home
             [sys.executable, str(ROOT / "scripts" / "bootstrap.py"), "--skill-profiles", "--home", str(self.home)],
             capture_output=True,
             text=True,
