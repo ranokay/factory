@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -41,7 +42,12 @@ HOOK_MARKER = "# factory:skill-profiles post-checkout"
 EXCLUDE_BEGIN = "# >>> factory skill-profiles >>>"
 EXCLUDE_END = "# <<< factory skill-profiles <<<"
 PROFILES_LINE = re.compile(r"^Profiles:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
-HOOK = f"""#!/bin/sh
+
+
+def hook_text(interpreter: str) -> str:
+    """The post-checkout hook. It calls the interpreter by absolute path, never via PATH."""
+    python = shlex.quote(interpreter)
+    return f"""#!/bin/sh
 {HOOK_MARKER}
 # Renders Profile-scoped skill visibility for a worktree git just created.
 # Never blocks a checkout: a failure is a warning and the hook exits 0.
@@ -49,7 +55,7 @@ case "$1" in
 *[!0]*) ;;
 *)
     if [ "$3" = 1 ]; then
-        if ! python3 "$HOME/.agents/scripts/skill_profiles.py" render-worktree "$(pwd -P)"; then
+        if ! {python} "$HOME/.agents/scripts/skill_profiles.py" render-worktree "$(pwd -P)"; then
             echo "factory: skill visibility was not rendered for $(pwd -P)" >&2
         fi
     fi
@@ -57,6 +63,7 @@ case "$1" in
 esac
 exit 0
 """
+
 
 
 class SkillProfileError(Exception):
@@ -270,7 +277,7 @@ def read_ledger(path: Path) -> dict[str, list[str]]:
     return {"claude": list(data.get("claude", [])), "opencode": list(data.get("opencode", []))}
 
 
-def plan_checkout(checkout: Path, root: Path) -> tuple[list[Change], list[str]]:
+def plan_checkout(checkout: Path, root: Path, interpreter: str | None) -> tuple[list[Change], list[str]]:
     skills = model_invocable_skills(root / "skills")
     known = profile_names(root / "profiles")
     manifest = load_manifest(root / MANIFEST_NAME, skills, known)
@@ -322,7 +329,8 @@ def plan_checkout(checkout: Path, root: Path) -> tuple[list[Change], list[str]]:
     if exclude_next != exclude_current:
         changes.append(Change(exclude, exclude_next))
 
-    changes.append(hook_change(checkout, common))
+    if interpreter is not None:
+        changes.append(hook_change(checkout, common, interpreter))
 
     ledger_next = None
     if claude_owned or opencode_owned:
@@ -333,7 +341,7 @@ def plan_checkout(checkout: Path, root: Path) -> tuple[list[Change], list[str]]:
     return changes, errors
 
 
-def hook_change(checkout: Path, common: Path) -> Change:
+def hook_change(checkout: Path, common: Path, interpreter: str) -> Change:
     configured = subprocess.run(
         ["git", "-C", str(checkout), "config", "--path", "--get", "core.hooksPath"],
         capture_output=True,
@@ -348,15 +356,17 @@ def hook_change(checkout: Path, common: Path) -> Change:
     current = read_text(path)
     if current is not None and HOOK_MARKER not in current:
         raise SkillProfileError(f"{path} is a foreign post-checkout hook; not overwriting it")
-    return Change(path, HOOK, True)
+    return Change(path, hook_text(interpreter), True)
 
 
-def plan_all(checkouts: list[Path], root: Path = ROOT) -> tuple[dict[Path, Change], list[str]]:
+def plan_all(
+    checkouts: list[Path], root: Path = ROOT, interpreter: str | None = None
+) -> tuple[dict[Path, Change], list[str]]:
     changes: dict[Path, Change] = {}
     errors: list[str] = []
     for checkout in checkouts:
         try:
-            planned, checkout_errors = plan_checkout(checkout, root)
+            planned, checkout_errors = plan_checkout(checkout, root, interpreter)
         except (SkillProfileError, subprocess.CalledProcessError, OSError, json.JSONDecodeError) as error:
             errors.append(f"{checkout}: {error}")
             continue

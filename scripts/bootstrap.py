@@ -1383,8 +1383,10 @@ def skill_profile_checkouts(home: Path) -> tuple[list[Path], list[str]]:
 
 
 def skill_profile_errors(home: Path, *, apply: bool) -> list[str]:
+    if sys.version_info < (3, 11):
+        return [f"skill profiles: {sys.executable} is Python {sys.version_info[0]}.{sys.version_info[1]}; the hook needs 3.11 or later for tomllib"]
     checkouts, errors = skill_profile_checkouts(home)
-    changes, plan_errors = skill_profiles.plan_all(checkouts)
+    changes, plan_errors = skill_profiles.plan_all(checkouts, interpreter=sys.executable)
     errors.extend(plan_errors)
     if apply:
         skill_profiles.apply(changes)
