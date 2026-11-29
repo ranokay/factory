@@ -488,11 +488,6 @@ case_no_references() {
 case_malformed() {
 	setup_case malformed
 	make_stubs
-	run_sync --check --registry "$case_dir/missing-registry.json"
-	[ "$code" -ne 0 ] || fail "a missing registry passed"
-	expect_contains "$output" "$case_dir/missing-registry.json"
-	expect_contains "$output" "No such file"
-	expect_not_contains "$output" "non-empty"
 	write_config claude 'not json'
 	run_sync --check
 	[ "$code" -ne 0 ] || fail "the check passed on a malformed config"
@@ -834,6 +829,17 @@ assert "cua-driver" in json.load(open(sys.argv[1]+"/.mcp.json"))["mcpServers"]
 	printf 'ok: the installed copy resolves Profiles from its own profiles directory\n'
 }
 
+case_missing_registry() {
+	setup_case missing-registry
+	make_stubs
+	run_sync --check --registry "$case_dir/missing-registry.json"
+	[ "$code" -ne 0 ] || fail "a missing registry passed"
+	expect_contains "$output" "$case_dir/missing-registry.json"
+	expect_contains "$output" "No such file"
+	expect_not_contains "$output" "non-empty"
+	printf 'ok: a missing registry fails with its file error, not an empty registry\n'
+}
+
 case_all() {
 	case_fresh
 	case_drift
@@ -862,6 +868,7 @@ case_all() {
 	case_project_unmanaged
 	case_project_secret
 	case_project_installed
+	case_missing_registry
 }
 
 case $case_name in
@@ -890,6 +897,7 @@ project-no-profiles) case_project_no_profiles ;;
 project-unmanaged) case_project_unmanaged ;;
 project-secret) case_project_secret ;;
 project-installed) case_project_installed ;;
+missing-registry) case_missing_registry ;;
 all) case_all ;;
 *)
 	printf 'unknown case: %s\n' "$case_name" >&2

@@ -419,8 +419,12 @@ def parse_json_object(path: Path, text: str) -> dict:
     return document
 
 
+def read_json_object(path: Path) -> dict:
+    return parse_json_object(path, read_or_default(path, "{}"))
+
+
 def render_json(path: Path, key: str, mutate, check: bool, changed: list[str]) -> None:
-    document = parse_json_object(path, read_or_default(path, "{}"))
+    document = read_json_object(path)
     if key in document and not isinstance(document[key], dict):
         raise SyncError(f"{path}: {key} must be an object")
     desired = mutate(copy.deepcopy(document))
@@ -455,7 +459,7 @@ def project_json(document: dict, *, key: str, target: str, wanted: Mapping, scop
 
 
 def render_claude_settings(path: Path, wanted: Sequence[str], scoped_names: Set[str], check: bool, changed: list[str]) -> None:
-    document = parse_json_object(path, read_or_default(path, "{}"))
+    document = read_json_object(path)
     enabled =document.get("enabledMcpjsonServers", [])
     if not isinstance(enabled, list) or any(not isinstance(name, str) for name in enabled):
         raise SyncError(f"{path}: enabledMcpjsonServers must be a list of server names")

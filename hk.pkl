@@ -1171,6 +1171,11 @@ steps {
             env { ["MCP_SYNC_CASE"] = "project-installed" }
             expect { code = 0 }
           }
+          ["a missing registry fails with its file error, not an empty registry"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "missing-registry" }
+            expect { code = 0 }
+          }
         }
       }
       ["triage"] = new Step {
