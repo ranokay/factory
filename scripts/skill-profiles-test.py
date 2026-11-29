@@ -14,7 +14,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 
@@ -40,7 +39,7 @@ GIT_ENV = {
 def git(path: Path, *args: str, env: dict | None = None) -> str:
     merged = {**os.environ, **GIT_ENV, **(env or {})}
     return subprocess.run(
-        ["git", "-C", str(path), *args], check=True, capture_output=True, text=True, env=merged
+        [GIT_BIN, "-C", str(path), *args], check=True, capture_output=True, text=True, env=merged
     ).stdout.strip()
 
 
@@ -58,7 +57,8 @@ def make_repo(parent: Path, name: str, profiles: str | None) -> Path:
 
 
 GIT_BIN = shutil.which("git")
-assert GIT_BIN is not None, "the tests need git on PATH"
+if GIT_BIN is None:
+    raise RuntimeError("the tests need git on PATH")
 TOOLS = sp.HookTools(interpreter=sys.executable, git=GIT_BIN)
 
 
@@ -129,7 +129,7 @@ class RenderTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
 
     def tearDown(self) -> None:
-        subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
+        shutil.rmtree(self.tmp)
 
     def test_universal_repo_hides_animation_skills_in_every_harness_file(self) -> None:
         repo = make_repo(self.tmp, "universal-fixture", "universal")
@@ -257,7 +257,7 @@ class HookTests(unittest.TestCase):
         (self.home / ".agents").symlink_to(ROOT)
 
     def tearDown(self) -> None:
-        subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
+        shutil.rmtree(self.tmp)
 
     def test_hook_is_installed_and_a_foreign_hook_is_refused(self) -> None:
         repo = make_repo(self.tmp, "hooked", "universal")
@@ -283,7 +283,7 @@ class HookTests(unittest.TestCase):
 
     def run_hook(self, cwd: Path, *args: str, home: Path | None = None) -> subprocess.CompletedProcess:
         env = {**os.environ, "HOME": str(home or self.home)}
-        return subprocess.run(["sh", "-c", sp.hook_text(TOOLS), "hook", *args], cwd=cwd, env=env, capture_output=True, text=True)
+        return subprocess.run(["/bin/sh", "-c", sp.hook_text(TOOLS), "hook", *args], cwd=cwd, env=env, capture_output=True, text=True)
 
     def test_hook_renders_on_creation_only_and_never_fails(self) -> None:
         repo = make_repo(self.tmp, "hook-run", "universal")
@@ -313,7 +313,7 @@ class HookTests(unittest.TestCase):
         worktree = self.tmp / "worktree-new"
         minimal = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", **GIT_ENV}
         subprocess.run(
-            ["git", "-C", str(repo), "worktree", "add", "-q", str(worktree), "-b", "feature"],
+            [GIT_BIN, "-C", str(repo), "worktree", "add", "-q", str(worktree), "-b", "feature"],
             check=True,
             capture_output=True,
             text=True,
@@ -330,7 +330,7 @@ class BootstrapTests(unittest.TestCase):
         (self.home / "Developer").mkdir(parents=True)
 
     def tearDown(self) -> None:
-        subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
+        shutil.rmtree(self.tmp)
 
     def test_check_reports_unrendered_checkouts_and_worktrees_until_applied(self) -> None:
         repo = make_repo(self.home / "Developer", "bootstrap-fixture", "universal")
@@ -346,7 +346,7 @@ class BootstrapTests(unittest.TestCase):
         repo = make_repo(self.home / "Developer", "missing-worktree", "universal")
         worktree = self.tmp / "gone"
         git(repo, "worktree", "add", "-q", str(worktree), "-b", "gone")
-        subprocess.run(["rm", "-rf", str(worktree)], check=True)
+        shutil.rmtree(worktree)
         errors = bootstrap.skill_profile_errors(self.home, apply=False)
         self.assertTrue(any("worktree path is missing" in error for error in errors), errors)
 
