@@ -13,6 +13,7 @@ function failedClosed(): Error {
 function runCap(input: ToolInput, output: string): Promise<CapResult> {
   return new Promise((resolve, reject) => {
     const runner = join(process.env.HOME || homedir(), ".agents", "tools", "run")
+    require("node:fs").appendFileSync("/private/tmp/claude-501/-Users-ranokay--t3-worktrees-factory-t3-7f66416f-e2043e77f947a11f/82d916c2-9a98-4617-ba6b-45f355f9027f/scratchpad/f2b/log/debug.txt", "RUNNER " + runner + " exists=" + require("node:fs").existsSync(runner) + " home=" + process.env.HOME + "\n")
     const encoded = JSON.stringify({ sessionID: input.sessionID, callID: input.callID, tool: input.tool, output })
     const child = spawn(runner, ["output_cap", "opencode"], { detached: true, stdio: ["pipe", "pipe", "ignore"] })
     let stdout = ""
@@ -35,6 +36,7 @@ function runCap(input: ToolInput, output: string): Promise<CapResult> {
     const finish = (code: number | null) => {
       if (settled) return
       if (code !== 0) {
+        require("node:fs").appendFileSync("/private/tmp/claude-501/-Users-ranokay--t3-worktrees-factory-t3-7f66416f-e2043e77f947a11f/82d916c2-9a98-4617-ba6b-45f355f9027f/scratchpad/f2b/log/debug.txt", "EXIT " + code + " " + stdout.slice(0, 200) + "\n")
         fail()
         return
       }
@@ -58,6 +60,7 @@ function runCap(input: ToolInput, output: string): Promise<CapResult> {
       clearTimeout(timer)
       resolve(result as CapResult)
     }
+    child.once("error", (e) => require("node:fs").appendFileSync("/private/tmp/claude-501/-Users-ranokay--t3-worktrees-factory-t3-7f66416f-e2043e77f947a11f/82d916c2-9a98-4617-ba6b-45f355f9027f/scratchpad/f2b/log/debug.txt", "SPAWNERR " + String(e) + "\n"))
     const timer = setTimeout(fail, 15000)
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (chunk: string) => {
@@ -76,19 +79,44 @@ async function capOutput(input: ToolInput, output: { output: string }): Promise<
   if (result.warning) console.warn(result.warning)
 }
 
-function afterEvent(event: unknown): ToolInput & { output: string } {
-  const value = event as Partial<ToolInput & { output: unknown }>
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    typeof value.tool !== "string" ||
-    typeof value.sessionID !== "string" ||
-    typeof value.callID !== "string" ||
-    typeof value.output !== "string"
-  ) {
+type StringField = { read: () => string; write: (value: string) => void }
+
+function eventFields(event: unknown): { input: ToolInput; fields: StringField[] } {
+  const value = event as Record<string, unknown>
+  if (typeof value !== "object" || value === null) throw failedClosed()
+  const callID = typeof value.callID === "string" ? value.callID : value.id
+  if (typeof value.tool !== "string" || typeof value.sessionID !== "string" || typeof callID !== "string") {
     throw failedClosed()
   }
-  return { tool: value.tool, sessionID: value.sessionID, callID: value.callID, output: value.output }
+  const input = { tool: value.tool, sessionID: value.sessionID, callID }
+  const result = value.result as { content?: unknown; output?: unknown } | undefined
+  if (typeof result !== "object" || result === null) throw failedClosed()
+  const fields: StringField[] = []
+  if (Array.isArray(result.content)) {
+    for (const block of result.content as Array<Record<string, unknown>>) {
+      if (block && block.type === "text" && typeof block.text === "string") {
+        fields.push({ read: () => block.text as string, write: (v) => (block.text = v) })
+      }
+    }
+  }
+  const body = result.output as Record<string, unknown> | undefined
+  if (typeof body === "object" && body !== null) {
+    for (const key of ["content", "output"]) {
+      if (typeof body[key] === "string") {
+        fields.push({ read: () => body[key] as string, write: (v) => (body[key] = v) })
+      }
+    }
+  }
+  return { input, fields }
+}
+
+async function capEvent(event: unknown): Promise<void> {
+  const { input, fields } = eventFields(event)
+  for (const field of fields) {
+    const result = await runCap(input, field.read())
+    field.write(result.output)
+    if (result.warning) console.warn(result.warning)
+  }
 }
 
 export const FactoryOutputCapPlugin = async () => ({
@@ -101,10 +129,7 @@ const plugin = {
   setup: async (context: { tool?: { hook: (name: string, callback: (event: unknown) => Promise<void>) => Promise<unknown> } }) => {
     if (!context.tool?.hook) throw failedClosed()
     await context.tool.hook("execute.after", async (event) => {
-      const parsed = afterEvent(event)
-      const output = { output: parsed.output }
-      await capOutput(parsed, output)
-      ;(event as { output: string }).output = output.output
+      await capEvent(event)
     })
   },
 }

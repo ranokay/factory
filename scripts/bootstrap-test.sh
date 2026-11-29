@@ -1581,6 +1581,49 @@ case_all() {
 	case_launchd
 }
 
+case_retired_rewrite() {
+	setup_case retired-rewrite
+	mkdir -p "$home/.codex"
+	run_python - "$home" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+home = Path(sys.argv[1])
+runner = f"{home}/.agents/tools/run"
+codex = {
+	"hooks": {
+		"PreToolUse": [
+			{"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-pre", "timeout": 5}]},
+			{"matcher": "Bash", "hooks": [{"type": "command", "command": f"{runner} codex_rewrite codex", "timeout": 15}]},
+		],
+	},
+}
+(home / ".codex" / "hooks.json").write_text(json.dumps(codex, indent=2) + "\n")
+PY
+	[ "$code" -eq 0 ] || fail "cannot seed the retired rewrite hook: $output"
+	run_discovery
+	[ "$code" -ne 0 ] || fail "bootstrap:check did not report the retired codex_rewrite hook as drift"
+	expect_contains "$output" "Factory output cap" "retired hook drift"
+	run_bootstrap
+	[ "$code" -eq 0 ] || fail "bootstrap failed to remove the retired rewrite hook: $output"
+	run_python - "$home" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+home = Path(sys.argv[1])
+codex = json.loads((home / ".codex" / "hooks.json").read_text())
+text = json.dumps(codex)
+assert "codex_rewrite" not in text, text
+assert codex["hooks"]["PreToolUse"] == [{"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-pre", "timeout": 5}]}], codex["hooks"]["PreToolUse"]
+assert codex["hooks"]["PostToolUse"][0]["hooks"][0]["command"].endswith("output_cap codex"), codex["hooks"]["PostToolUse"]
+print("ok")
+PY
+	[ "$code" -eq 0 ] || fail "the retired rewrite removal did not preserve unrelated entries: $output"
+	printf 'ok: bootstrap removes the retired codex_rewrite hook and keeps unrelated entries\n'
+}
+
 case_output_cap() {
 	setup_case output-cap
 	mkdir -p "$home/.config/opencode/plugins" "$home/.codex" "$home/.claude"
@@ -1626,11 +1669,7 @@ assert post[1] == {
 	"hooks": [{"type": "command", "command": f"{runner} output_cap claude", "timeout": 15, "onFailure": "block"}],
 }, post
 codex = json.loads((home / ".codex" / "hooks.json").read_text())
-assert codex["hooks"]["PreToolUse"][0] == {"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-pre", "timeout": 5}]}
-assert codex["hooks"]["PreToolUse"][1] == {
-	"matcher": "Bash",
-	"hooks": [{"type": "command", "command": f"{runner} codex_rewrite codex", "timeout": 15}],
-}, codex["hooks"]["PreToolUse"]
+assert codex["hooks"]["PreToolUse"] == [{"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-pre", "timeout": 5}]}], codex["hooks"]["PreToolUse"]
 assert codex["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"].endswith("prompt-secrets.sh'")
 assert codex["hooks"]["PostToolUse"] == [
 	{"matcher": "*", "hooks": [{"type": "command", "command": f"{runner} output_cap codex", "timeout": 15}]}
@@ -1679,6 +1718,7 @@ env) case_env ;;
 hooks) case_hooks ;;
 secret-guard) case_secret_guard ;;
 output-cap) case_output_cap ;;
+retired-rewrite) case_retired_rewrite ;;
 secret-guard-refusal) case_secret_guard_refusal ;;
 secret-guard-disabled) case_secret_guard_disabled ;;
 secret-guard-version) case_secret_guard_version ;;

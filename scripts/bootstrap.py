@@ -470,10 +470,9 @@ class HookSpec:
 
 
 OUTPUT_CLAUDE_HOOKS = (HookSpec("PostToolUse", "output_cap", "claude", "*", OUTPUT_CAP_TIMEOUT, "block"),)
-OUTPUT_CODEX_HOOKS = (
-    HookSpec("PreToolUse", "codex_rewrite", "codex", "Bash", OUTPUT_CAP_TIMEOUT, None),
-    HookSpec("PostToolUse", "output_cap", "codex", "*", OUTPUT_CAP_TIMEOUT, None),
-)
+OUTPUT_CODEX_HOOKS = (HookSpec("PostToolUse", "output_cap", "codex", "*", OUTPUT_CAP_TIMEOUT, None),)
+# Factory hooks must never grant permission; this rewrite hook is removed wherever bootstrap finds it.
+RETIRED_CODEX_HOOKS = (HookSpec("PreToolUse", "codex_rewrite", "codex", "Bash", OUTPUT_CAP_TIMEOUT, None),)
 
 
 def hook_command_entry(home: Path, spec: HookSpec) -> dict[str, object]:
@@ -514,12 +513,12 @@ def hooks_current(home: Path, settings: dict[str, object], specs: tuple[HookSpec
     return True
 
 
-def render_hooks(home: Path, settings: dict[str, object], specs: tuple[HookSpec, ...]) -> None:
+def strip_hooks(home: Path, settings: dict[str, object], specs: tuple[HookSpec, ...]) -> None:
     hooks = settings.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         raise ValueError("hooks must be a JSON object")
     for spec in specs:
-        groups = hooks.setdefault(spec.event, [])
+        groups = hooks.get(spec.event, [])
         if not isinstance(groups, list):
             raise ValueError(f"{spec.event} hooks must be a JSON array")
         kept = []
@@ -536,8 +535,25 @@ def render_hooks(home: Path, settings: dict[str, object], specs: tuple[HookSpec,
                 kept.append(group)
             elif remaining:
                 kept.append({**group, "hooks": remaining})
-        kept.append({"matcher": spec.matcher, "hooks": [hook_command_entry(home, spec)]})
         hooks[spec.event] = kept
+
+
+def retired_hooks_present(home: Path, settings: dict[str, object]) -> bool:
+    hooks = settings.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    for spec in RETIRED_CODEX_HOOKS:
+        groups = hooks.get(spec.event, [])
+        if isinstance(groups, list) and managed_hook_groups(home, groups, spec):
+            return True
+    return False
+
+
+def render_hooks(home: Path, settings: dict[str, object], specs: tuple[HookSpec, ...]) -> None:
+    strip_hooks(home, settings, specs)
+    hooks = settings["hooks"]
+    for spec in specs:
+        hooks[spec.event].append({"matcher": spec.matcher, "hooks": [hook_command_entry(home, spec)]})
 
 
 def render_secret_guard_settings(home: Path) -> str:
@@ -1279,12 +1295,17 @@ def load_codex_hooks(path: Path) -> dict[str, object]:
     return doc
 
 
+def codex_hooks_current(home: Path, doc: dict[str, object]) -> bool:
+    return hooks_current(home, doc, OUTPUT_CODEX_HOOKS) and not retired_hooks_present(home, doc)
+
+
 def install_codex_hooks(home: Path) -> bool:
     path = codex_hooks_path(home)
     doc = load_codex_hooks(path)
-    if hooks_current(home, doc, OUTPUT_CODEX_HOOKS):
+    if codex_hooks_current(home, doc):
         print(f"bootstrap: {display(path, home)} is current")
         return False
+    strip_hooks(home, doc, RETIRED_CODEX_HOOKS)
     render_hooks(home, doc, OUTPUT_CODEX_HOOKS)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file():
@@ -1308,7 +1329,7 @@ def output_guard_errors(home: Path) -> list[str]:
     except (OSError, ValueError) as error:
         errors.append(f"Factory output cap: {display(codex, home)} is invalid: {error}")
     else:
-        if not hooks_current(home, parsed, OUTPUT_CODEX_HOOKS):
+        if not codex_hooks_current(home, parsed):
             errors.append(
                 f"Factory output cap: {display(codex, home)} is missing or stale; run mise run bootstrap, "
                 "then trust it in Codex /hooks"

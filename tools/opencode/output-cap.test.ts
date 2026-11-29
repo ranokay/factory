@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "bun:test"
-import { FactoryOutputCapPlugin } from "./output-cap.ts"
+import plugin, { FactoryOutputCapPlugin } from "./output-cap.ts"
 
 type Reply = { output: string; warning?: string }
 
@@ -68,5 +68,51 @@ test("a malformed runner reply fails closed", async () => {
     const hook = await hookFor()
     const output = { title: "t", output: "raw", metadata: null }
     await assert.rejects(hook({ tool: "read", sessionID: "s", callID: "c" }, output), /failed closed/)
+  })
+})
+
+test("the OpenCode 2.x setup hook caps each result field once and leaves the event otherwise alone", async () => {
+  await withRunner({ output: "CAPPED" }, async (home) => {
+    let hook: ((event: unknown) => Promise<void>) | undefined
+    await plugin.setup({
+      tool: {
+        hook: async (name: string, callback: (event: unknown) => Promise<void>) => {
+          assert.equal(name, "execute.after")
+          hook = callback
+          return undefined
+        },
+      },
+    } as never)
+    const event = {
+      tool: "read",
+      sessionID: "s2",
+      id: "c2",
+      result: {
+        output: { type: "text", content: "raw file body" },
+        content: [{ type: "text", text: "Read file /x" }],
+        metadata: { truncated: false },
+      },
+    }
+    await hook?.(event)
+    assert.equal((event.result.output as { content: string }).content, "CAPPED")
+    assert.equal(event.result.content[0].text, "CAPPED")
+    assert.deepEqual(event.result.metadata, { truncated: false })
+    const invocations = readFileSync(join(home, "capture.json"), "utf8")
+    assert.ok(invocations.includes("c2"))
+  })
+})
+
+test("the OpenCode 2.x setup hook fails closed when the event has no result", async () => {
+  await withRunner({ output: "CAPPED" }, async () => {
+    let hook: ((event: unknown) => Promise<void>) | undefined
+    await plugin.setup({
+      tool: {
+        hook: async (_name: string, callback: (event: unknown) => Promise<void>) => {
+          hook = callback
+          return undefined
+        },
+      },
+    } as never)
+    await assert.rejects(hook?.({ tool: "read", sessionID: "s", callID: "c" }) ?? Promise.resolve(), /failed closed/)
   })
 })
