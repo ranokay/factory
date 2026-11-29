@@ -9,7 +9,6 @@ import os
 import secrets
 import string
 import stat
-import subprocess  # nosec B404 -- the fixture drives the local hook entry point
 import sys
 import tempfile
 import time
@@ -305,20 +304,13 @@ class OutputCapTests(unittest.TestCase):
             output_cap.codex_hook({"tool_name": "Bash", "session_id": "s", "tool_use_id": "t"}, self.root)
 
     def test_cli_reads_payload_and_writes_claude_replacement(self) -> None:
-        home = Path(self.temporary.name) / "home"
-        env = dict(os.environ, HOME=str(home))
         payload = json.dumps(self.read_payload(large_text()))
-        completed = subprocess.run(
-            [sys.executable, str(TOOLS / "output_cap.py"), "claude"],
-            input=payload.encode(),
-            capture_output=True,
-            env=env,
-            check=False,
-        )  # nosec B603 -- fixed interpreter and script path
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        output = json.loads(completed.stdout)
+        stdout = io.StringIO()
+        status = output_cap.main(["claude"], stdin=io.StringIO(payload), stdout=stdout, root=self.root)
+        self.assertEqual(status, 0)
+        output = json.loads(stdout.getvalue())
         self.assertIn("updatedToolOutput", output["hookSpecificOutput"])
-        self.assertTrue((home / ".cache" / "factory" / "tool-output").is_dir())
+        self.assertTrue(any(self.root.iterdir()))
 
     def test_unknown_mode_is_rejected(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):

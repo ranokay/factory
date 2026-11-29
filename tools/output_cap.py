@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import sys
 import time
 from pathlib import Path
@@ -54,7 +55,7 @@ def save_full_output(root: Path, session: str, label: str, text: str) -> Path:
     prune_old_sessions(root, time.time())
     directory = root / safe_name(session)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(directory, 0o700)
+    os.chmod(directory, stat.S_IRWXU)
     path = directory / f"{safe_name(label)}-{secrets.token_hex(8)}.txt"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
