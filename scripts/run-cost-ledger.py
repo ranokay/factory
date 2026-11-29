@@ -426,7 +426,7 @@ def comparison(label, rows, selector):
         "  sum of input, cache read, cache write and output per Run: "
         + describe(total, "no Run reports all four components")
     )
-    lines.append(f"  attempts per Run: {describe(summarize([row['attempts'] for row in parsed]), 'no Run has a readable receipt with usable cost')}")
+    lines.append(f"  attempts per Run: {describe(summarize([row['attempts'] for row in parsed]), 'no Run has a readable receipt and Token cost')}")
     fallback_count = sum(1 for row in parsed if row["fallback"] == "yes")
     rate = f"{fallback_count} of {len(parsed)} ({fallback_count / len(parsed):.0%})" if parsed else "no Run"
     lines.append(f"  fallback rate: {rate}")
