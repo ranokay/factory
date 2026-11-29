@@ -281,6 +281,13 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(any("foreign post-checkout hook" in error for error in errors), errors)
         self.assertIn(repo / sp.CLAUDE_PATH, changes)
 
+    def test_an_unprofiled_checkout_is_not_read_or_refused(self) -> None:
+        repo = make_repo(self.tmp, "unprofiled-broken-settings", None)
+        (repo / ".claude").mkdir()
+        (repo / sp.CLAUDE_PATH).write_text("{not json", encoding="utf-8")
+        self.assertEqual(render(repo), [])
+        self.assertEqual((repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"), "{not json")
+
     def test_removing_the_profiles_line_clears_what_was_rendered(self) -> None:
         repo = make_repo(self.tmp, "stale-profiles", "universal")
         self.assertEqual(render(repo), [])

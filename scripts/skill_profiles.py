@@ -294,11 +294,15 @@ def plan_checkout(
     known = profile_names(root / "profiles")
     manifest = load_manifest(root / MANIFEST_NAME, skills, known)
     profiles = checkout_profiles(checkout, known)
-    managed = profiles is not None
+    has_profiles = profiles is not None
     git_dir, common = git_dirs(git_bin, checkout)
     ledger_path = git_dir / LEDGER_PATH
     ledger = read_ledger(ledger_path)
-    hidden = hidden_skills(manifest, profiles) if managed else []
+    exclude = common / "info" / "exclude"
+    exclude_current = read_text(exclude) or ""
+    if not has_profiles and not (ledger["claude"] or ledger["opencode"] or EXCLUDE_BEGIN in exclude_current):
+        return [], []
+    hidden = hidden_skills(manifest, profiles) if has_profiles else []
     changes: list[Change] = []
     errors: list[str] = []
 
@@ -333,14 +337,12 @@ def plan_checkout(
     if opencode_next != opencode_current and not is_tracked(git_bin, checkout, OPENCODE_PATH):
         changes.append(Change(checkout / OPENCODE_PATH, opencode_next))
 
-    exclude = common / "info" / "exclude"
-    exclude_current = read_text(exclude) or ""
-    exclude_block = [EXCLUDE_BEGIN, *(f"/{path.as_posix()}" for path in RENDERED), EXCLUDE_END] if managed else []
+    exclude_block = [EXCLUDE_BEGIN, *(f"/{path.as_posix()}" for path in RENDERED), EXCLUDE_END] if has_profiles else []
     exclude_next = replace_block(exclude_current, EXCLUDE_BEGIN, EXCLUDE_END, exclude_block)
     if exclude_next != exclude_current:
         changes.append(Change(exclude, exclude_next))
 
-    if tools is not None and managed:
+    if tools is not None and has_profiles:
         try:
             changes.append(hook_change(git_bin, checkout, common, tools))
         except SkillProfileError as error:
