@@ -460,7 +460,7 @@ def project_json(document: dict, *, key: str, target: str, wanted: Mapping, scop
 
 def render_claude_settings(path: Path, wanted: Sequence[str], scoped_names: Set[str], check: bool, changed: list[str]) -> None:
     document = read_json_object(path)
-    enabled =document.get("enabledMcpjsonServers", [])
+    enabled = document.get("enabledMcpjsonServers", [])
     if not isinstance(enabled, list) or any(not isinstance(name, str) for name in enabled):
         raise SyncError(f"{path}: enabledMcpjsonServers must be a list of server names")
     kept = [name for name in enabled if name not in scoped_names]
