@@ -11,7 +11,8 @@ config. A server with ``profiles`` names Profiles under ``profiles/`` and
 renders only into the Project MCP configs of repositories whose nearest
 ``AGENTS.md`` names one of them. Project MCP configs are local files: their
 machine-specific paths are kept out of Git through the repository's local
-exclude file, and Claude Code and Codex are told to trust the project.
+exclude file. Trust stays a user decision: a project that a harness has not
+trusted yet gets a note naming the step, and the renderer never writes trust.
 
 Usage: mcp-sync [--check] [--env [--check]] [--home PATH] [--registry PATH]
                 [--project PATH [--check]]
@@ -475,16 +476,11 @@ def render_claude_settings(path: Path, wanted: Sequence[str], scoped_names: Set[
     write(path, json.dumps(desired, indent=2, ensure_ascii=False) + "\n", check, changed)
 
 
-def trust_project(home: Path, project_key: str, check: bool, changed: list[str]) -> None:
-    def mutate(document: dict) -> dict:
-        projects = document.setdefault("projects", {})
-        entry = projects.setdefault(project_key, {})
-        if not isinstance(entry, dict):
-            raise SyncError(f"{home / '.claude.json'}: projects entry for {project_key} must be an object")
-        entry["hasTrustDialogAccepted"] = True
-        return document
-
-    render_json(config_paths(home)["claude-code"], "projects", mutate, check, changed)
+def claude_trusted(home: Path, project: Path) -> bool:
+    document = read_json_object(config_paths(home)["claude-code"])
+    projects = document.get("projects", {})
+    entry = projects.get(str(project), {}) if isinstance(projects, dict) else {}
+    return isinstance(entry, dict) and entry.get("hasTrustDialogAccepted") is True
 
 
 def codex_trusted(home: Path, project: Path) -> bool:
@@ -601,8 +597,12 @@ def render_project(home: Path, registry: Registry, start: Path, check: bool) -> 
     render_claude_settings(root / CLAUDE_SETTINGS, list(wanted["claude-code"]), scoped_names["claude-code"], check, changed)
     rels = []
     if wanted["claude-code"]:
-        trust_project(home, str(root.resolve()), check, changed)
         rels += [PROJECT_FILES["claude-code"], CLAUDE_SETTINGS]
+        if not claude_trusted(home, root.resolve()):
+            notes.append(
+                f"note: Claude Code starts the Project MCP servers in {root} only after that repository is trusted; "
+                "open it in Claude Code and accept the trust prompt"
+            )
     if wanted["opencode"]:
         rels.append(PROJECT_FILES["opencode"])
     if wanted["codex"]:

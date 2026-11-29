@@ -88,16 +88,9 @@ script="$factory/scripts/mcp-sync.py"
   printf 'mcp:project: %s is missing; run mise run bootstrap or set FACTORY_CHECKOUT to a Factory checkout\n' "$script" >&2
   exit 1
 }
-python=
-for candidate in python3.13 python3.12 python3.11 python3; do
-  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import tomllib' >/dev/null 2>&1; then
-    python=$candidate
-    break
-  fi
-done
-[ -n "$python" ] || {
-  printf 'mcp:project: needs Python 3.11 or newer (tomllib)\n' >&2
+python=$(mise -C "$factory" which python 2>/dev/null) && [ -x "$python" ] || {
+  printf 'mcp:project: the Factory checkout %s has no pinned Python; run mise install in it\n' "$factory" >&2
   exit 1
 }
-exec "$python" "$script" --project .{% if usage.check %} --check{% endif %}
+exec "$python" "$script" --project "$(pwd -P)"{% if usage.check %} --check{% endif %}
 '''

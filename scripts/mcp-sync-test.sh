@@ -599,10 +599,14 @@ case_scope_invalid() {
 case_project_apple() {
 	setup_case project-apple
 	make_stubs
+	write_config claude '{"numStartups":7}'
+	cp "$home/.claude.json" "$case_dir/claude-before.json"
 	setup_project apple
 	run_project
 	[ "$code" -eq 0 ] || fail "the project render failed: $output"
 	expect_contains "$output" 'note: Codex loads'
+	expect_contains "$output" 'note: Claude Code starts the Project MCP servers'
+	cmp -s "$home/.claude.json" "$case_dir/claude-before.json" || fail "a project render changed the user Claude config"
 	assert_py "the apple project configs do not hold only cua-driver" '
 import json,sys,tomllib
 root,home=sys.argv[1],sys.argv[2]
@@ -615,8 +619,7 @@ assert codex=={"cua-driver":{"command":home+"/.local/bin/cua-driver","args":["mc
 settings=json.load(open(root+"/.claude/settings.local.json"))
 assert settings=={"enabledMcpjsonServers":["cua-driver"]}, settings
 user=json.load(open(home+"/.claude.json"))
-assert user["projects"][root]["hasTrustDialogAccepted"] is True, user
-assert "cua-driver" not in user.get("mcpServers",{}), user
+assert "projects" not in user and "cua-driver" not in user.get("mcpServers",{}), user
 ' "$project" "$home"
 	[ "$code" -eq 0 ] || fail "$output"
 	exclude_file
@@ -634,6 +637,7 @@ assert "cua-driver" not in user.get("mcpServers",{}), user
 	[ "$code" -eq 0 ] || fail "second project render failed: $output"
 	expect_contains "$output" "in sync"
 	[ "$(project_backups)" = "$backups" ] || fail "an unchanged project render wrote a backup"
+	cmp -s "$home/.claude.json" "$case_dir/claude-before.json" || fail "a second project render changed the user Claude config"
 	run_project --check
 	[ "$code" -eq 0 ] || fail "the project check reports drift after a render: $output"
 	expect_contains "$output" 'note: Codex loads'
@@ -641,7 +645,11 @@ assert "cua-driver" not in user.get("mcpServers",{}), user
 	run_project --check
 	[ "$code" -eq 0 ] || fail "a trusted Codex project reports drift: $output"
 	expect_not_contains "$output" 'note: Codex loads'
-	printf 'ok: an apple project gets cua-driver in every native config, approved and excluded\n'
+	printf '{"numStartups":7,"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$project" >"$home/.claude.json"
+	run_project --check
+	[ "$code" -eq 0 ] || fail "a trusted Claude project reports drift: $output"
+	expect_not_contains "$output" 'note: Claude Code starts'
+	printf 'ok: an apple project gets cua-driver in every native config, approved and excluded; trust is reported, never written\n'
 }
 
 case_project_universal() {
@@ -829,6 +837,46 @@ assert "cua-driver" in json.load(open(sys.argv[1]+"/.mcp.json"))["mcpServers"]
 	printf 'ok: the installed copy resolves Profiles from its own profiles directory\n'
 }
 
+extract_project_task() {
+	run_python -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1]+"/profiles/universal/tasks.toml","rb")); open(sys.argv[2],"w").write(d["mcp:project"]["run"].replace("{% if usage.check %} --check{% endif %}",""))' "$root" "$1"
+	[ "$code" -eq 0 ] || fail "cannot read the mcp:project task: $output"
+	expect_not_contains "$(cat "$1")" "python3"
+}
+
+case_project_task() {
+	setup_case project-task
+	make_stubs
+	setup_project apple
+	extract_project_task "$case_dir/task.sh"
+	run_command sh -c "cd \"$project\" && FACTORY_CHECKOUT=\"$root\" sh \"$case_dir/task.sh\""
+	[ "$code" -eq 0 ] || fail "the mcp:project task failed: $output"
+	assert_py "the task did not render the apple project configs" '
+import json,sys
+root=sys.argv[1]
+command=json.load(open(root+"/.mcp.json"))["mcpServers"]["cua-driver"]["command"]
+assert command.endswith("/.local/bin/cua-driver"), command
+assert json.load(open(root+"/.claude/settings.local.json"))["enabledMcpjsonServers"]==["cua-driver"]
+' "$project"
+	[ "$code" -eq 0 ] || fail "$output"
+	printf 'ok: the mcp:project task resolves the Factory Python and renders the project configs\n'
+}
+
+case_project_task_no_toolchain() {
+	setup_case project-task-no-toolchain
+	make_stubs
+	setup_project apple
+	bad_factory=$case_dir/bad-factory
+	mkdir -p "$bad_factory/scripts"
+	cp "$root/scripts/mcp-sync.py" "$bad_factory/scripts/mcp-sync.py"
+	printf '[tools]\npython = "9.9.9"\n' >"$bad_factory/mise.toml"
+	extract_project_task "$case_dir/task.sh"
+	run_command sh -c "cd \"$project\" && FACTORY_CHECKOUT=\"$bad_factory\" sh \"$case_dir/task.sh\""
+	[ "$code" -ne 0 ] || fail "the task rendered without the Factory's pinned Python"
+	expect_contains "$output" "has no pinned Python"
+	[ ! -e "$project/.mcp.json" ] || fail "the task wrote project configs without its toolchain"
+	printf 'ok: a Factory checkout without its pinned Python fails with a named error\n'
+}
+
 case_missing_registry() {
 	setup_case missing-registry
 	make_stubs
@@ -868,6 +916,8 @@ case_all() {
 	case_project_unmanaged
 	case_project_secret
 	case_project_installed
+	case_project_task
+	case_project_task_no_toolchain
 	case_missing_registry
 }
 
@@ -897,6 +947,8 @@ project-no-profiles) case_project_no_profiles ;;
 project-unmanaged) case_project_unmanaged ;;
 project-secret) case_project_secret ;;
 project-installed) case_project_installed ;;
+project-task) case_project_task ;;
+project-task-no-toolchain) case_project_task_no_toolchain ;;
 missing-registry) case_missing_registry ;;
 all) case_all ;;
 *)
