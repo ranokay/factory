@@ -38,7 +38,6 @@ CLAUDE_VALUE = "user-invocable-only"
 OPENCODE_VALUE = "deny"
 LEDGER_PATH = Path("factory") / "skill-profiles.json"
 HOOK_MARKER = "# factory:skill-profiles post-checkout"
-NULL_SHA_RE = re.compile(r"^0+$")
 EXCLUDE_BEGIN = "# >>> factory skill-profiles >>>"
 EXCLUDE_END = "# <<< factory skill-profiles <<<"
 PROFILES_LINE = re.compile(r"^Profiles:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
@@ -72,7 +71,6 @@ class Change:
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
-    """Parse the YAML frontmatter skills use: plain, quoted and folded (>, >-) scalars."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         raise SkillProfileError("missing frontmatter")
@@ -104,7 +102,6 @@ def parse_frontmatter(text: str) -> dict[str, str]:
 
 
 def model_invocable_skills(skills_root: Path) -> dict[str, str]:
-    """Name -> description for every skill a harness lists to the model."""
     found: dict[str, str] = {}
     for entry in sorted(skills_root.iterdir()):
         skill = entry / "SKILL.md"
@@ -149,7 +146,6 @@ def load_manifest(path: Path, skills: dict[str, str], known_profiles: frozenset[
 
 
 def checkout_profiles(checkout: Path, known_profiles: frozenset[str]) -> frozenset[str] | None:
-    """The Profiles named by the checkout's AGENTS.md, or None when it is not a Factory project."""
     agents = checkout / "AGENTS.md"
     if not agents.is_file():
         return None
@@ -170,7 +166,6 @@ def hidden_skills(manifest: dict[str, frozenset[str]], profiles: frozenset[str])
 
 
 def listing_bytes(skills: dict[str, str], hidden: frozenset[str] | set[str] = frozenset()) -> int:
-    """Bytes of the `name: description` line for each listed skill, UTF-8, newline included."""
     return sum(len(f"{name}: {description}\n".encode()) for name, description in skills.items() if name not in hidden)
 
 
@@ -201,6 +196,8 @@ def read_text(path: Path) -> str | None:
 
 def replace_block(text: str, begin: str, end: str, block: list[str]) -> str:
     lines = text.splitlines()
+    if (begin in lines) != (end in lines):
+        raise SkillProfileError(f"managed block marker is missing its pair: {begin if begin in lines else end}")
     if begin in lines and end in lines:
         start, stop = lines.index(begin), lines.index(end)
         if stop < start:
@@ -220,11 +217,6 @@ def replace_block(text: str, begin: str, end: str, block: list[str]) -> str:
 def merge_owned(
     doc: dict, keys_path: tuple[str, ...], desired: dict[str, str], owned_before: set[str]
 ) -> tuple[dict, set[str], list[str]]:
-    """Set desired keys under keys_path, removing only keys we wrote before.
-
-    A key the user set to a different value (and we did not write) is a conflict:
-    it is left alone and reported.
-    """
     parent = doc
     for key in keys_path[:-1]:
         parent = parent.setdefault(key, {})
@@ -277,7 +269,7 @@ def read_ledger(path: Path) -> dict[str, list[str]]:
     return {"claude": list(data.get("claude", [])), "opencode": list(data.get("opencode", []))}
 
 
-def plan_checkout(checkout: Path, home: Path, root: Path) -> tuple[list[Change], list[str]]:
+def plan_checkout(checkout: Path, root: Path) -> tuple[list[Change], list[str]]:
     skills = model_invocable_skills(root / "skills")
     known = profile_names(root / "profiles")
     manifest = load_manifest(root / MANIFEST_NAME, skills, known)
@@ -358,12 +350,12 @@ def hook_change(checkout: Path, common: Path) -> Change:
     return Change(path, HOOK, True)
 
 
-def plan_all(checkouts: list[Path], home: Path, root: Path = ROOT) -> tuple[dict[Path, Change], list[str]]:
+def plan_all(checkouts: list[Path], root: Path = ROOT) -> tuple[dict[Path, Change], list[str]]:
     changes: dict[Path, Change] = {}
     errors: list[str] = []
     for checkout in checkouts:
         try:
-            planned, checkout_errors = plan_checkout(checkout, home, root)
+            planned, checkout_errors = plan_checkout(checkout, root)
         except (SkillProfileError, subprocess.CalledProcessError, OSError, json.JSONDecodeError) as error:
             errors.append(f"{checkout}: {error}")
             continue
@@ -394,8 +386,8 @@ def apply(changes: dict[Path, Change]) -> None:
             change.path.chmod(0o755)
 
 
-def render_worktree(path: Path, home: Path) -> int:
-    changes, errors = plan_all([path.resolve()], home)
+def render_worktree(path: Path) -> int:
+    changes, errors = plan_all([path.resolve()])
     if errors:
         for error in errors:
             print(f"skill-profiles: {error}", file=sys.stderr)
@@ -427,12 +419,11 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     worktree = commands.add_parser("render-worktree", help="render one worktree after git creates it")
     worktree.add_argument("path", type=Path)
-    worktree.add_argument("--home", type=Path, default=Path.home())
     measured = commands.add_parser("measure", help="listing size before and after Profile filtering")
     measured.add_argument("profiles", nargs="+")
     args = parser.parse_args(argv)
     if args.command == "render-worktree":
-        return render_worktree(args.path, args.home.expanduser())
+        return render_worktree(args.path)
     for line in measure(ROOT, args.profiles):
         print(line)
     return 0

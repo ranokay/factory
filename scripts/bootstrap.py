@@ -1346,7 +1346,6 @@ def output_guard_errors(home: Path) -> list[str]:
 
 
 def skill_profile_checkouts(home: Path) -> tuple[list[Path], list[str]]:
-    """Every worktree of each canonical clone, from canonical-clones' inventory."""
     spec = importlib.util.spec_from_file_location("canonical_clones", ROOT / "scripts" / "canonical-clones.py")
     if spec is None or spec.loader is None:
         return [], ["cannot load scripts/canonical-clones.py"]
@@ -1363,12 +1362,15 @@ def skill_profile_checkouts(home: Path) -> tuple[list[Path], list[str]]:
             continue
         if entry["selected"] is None:
             continue
-        listing = subprocess.run(
+        listed = subprocess.run(
             ["git", "-C", entry["selected"], "worktree", "list", "--porcelain", "-z"],
-            check=True,
             capture_output=True,
             text=True,
-        ).stdout
+        )
+        if listed.returncode != 0:
+            errors.append(f"{entry['selected']}: git worktree list failed: {listed.stderr.strip()}")
+            continue
+        listing = listed.stdout
         for record in listing.split("\0"):
             if not record.startswith("worktree "):
                 continue
@@ -1381,9 +1383,8 @@ def skill_profile_checkouts(home: Path) -> tuple[list[Path], list[str]]:
 
 
 def skill_profile_errors(home: Path, *, apply: bool) -> list[str]:
-    """Render Profile-scoped skill visibility (apply), or report what is not rendered yet."""
     checkouts, errors = skill_profile_checkouts(home)
-    changes, plan_errors = skill_profiles.plan_all(checkouts, home)
+    changes, plan_errors = skill_profiles.plan_all(checkouts)
     errors.extend(plan_errors)
     if apply:
         skill_profiles.apply(changes)

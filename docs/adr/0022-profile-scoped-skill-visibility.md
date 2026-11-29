@@ -10,7 +10,7 @@ The per-harness mechanisms, each from the harness's own documentation and checke
 
 - **Claude Code**: `.claude/settings.local.json`, `skillOverrides` with `"user-invocable-only"`. A skill so set is hidden from Claude's listing and stays available to the user as `/name`. Source: code.claude.com/docs/en/skills ("Override skill visibility from settings") and settings-reference (`skillOverrides`). `Skill(name)` deny rules were not used: the docs describe blocking invocation, not shrinking the listing.
 - **OpenCode**: `.opencode/opencode.json`, `permission.skill` set to `"deny"`. A denied skill is absent from the catalog, per the OpenCode skills docs; project config locations are `<project>/.opencode/opencode.json(c)`. Runtime: the merged config (`opencode debug config`) shows the project's skill denies. The live catalog could not be checked (see Open questions).
-- **Codex**: not rendered. The documented `[[skills.config]]` entry works in the user layer, and it cannot be scoped to a repository. A project `.codex/config.toml` entry is ignored by codex-cli 0.172.0: `codex debug prompt-input` still lists all 83 skills in a trusted project that carries it, and the same entry in the user `config.toml` drops `animate` to 81. Open question.
+- **Codex**: not rendered. The documented `[[skills.config]]` entry works in the user layer, and it cannot be scoped to a repository. A project `.codex/config.toml` entry is ignored by codex-cli 0.172.0: `codex debug prompt-input` still lists all 83 skills in a trusted project that carries it, and the same entry in the user `config.toml` drops `animate` to 81. Tracked in #309.
 
 Bootstrap owns only the keys it wrote. Each checkout's `<git dir>/factory/skill-profiles.json` records them, so a re-render removes them and nothing else. A user value for a Factory skill is a conflict: it is kept and reported. A file that does not parse, or a rendered path that git tracks, is refused and left alone.
 
@@ -18,8 +18,9 @@ The post-checkout hook never blocks a checkout. A render failure is a warning on
 
 ## Open questions
 
-- **Codex**: no per-repository skill filter exists in codex-cli 0.172.0. Options: accept Codex as unfiltered; or file upstream for project-layer `skills.config`.
-- **OpenCode live check**: the Go quota is exhausted and the fallback provider needs paid credits, so no session could list the catalog. The config load is verified; the catalog exclusion is documented, not observed.
+- **Codex** (#309): no per-repository skill filter exists in codex-cli 0.172.0. Codex stays unfiltered until a route exists.
+- **OpenCode live check** (#310): the Go quota is exhausted and the fallback provider needs paid credits, so no session could list the catalog. The config load is verified; the catalog exclusion is documented, not observed.
+- **Measurement after release** (#311): the post-release Run cost comparison against the #258 baseline cannot run until this ships.
 
 ## Considered Options
 
