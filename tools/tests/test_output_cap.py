@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import runpy
 import secrets
 import string
 import stat
@@ -304,13 +305,22 @@ class OutputCapTests(unittest.TestCase):
             output_cap.codex_hook({"tool_name": "Bash", "session_id": "s", "tool_use_id": "t"}, self.root)
 
     def test_cli_reads_payload_and_writes_claude_replacement(self) -> None:
+        home = Path(self.temporary.name) / "home"
         payload = json.dumps(self.read_payload(large_text()))
         stdout = io.StringIO()
-        status = output_cap.main(["claude"], stdin=io.StringIO(payload), stdout=stdout, root=self.root)
-        self.assertEqual(status, 0)
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(home)}),
+            mock.patch.object(sys, "argv", ["output_cap.py", "claude"]),
+            mock.patch.object(sys, "stdin", io.StringIO(payload)),
+            contextlib.redirect_stdout(stdout),
+        ):
+            with self.assertRaises(SystemExit) as exited:
+                runpy.run_path(str(TOOLS / "output_cap.py"), run_name="__main__")
+        self.assertEqual(exited.exception.code, 0)
         output = json.loads(stdout.getvalue())
         self.assertIn("updatedToolOutput", output["hookSpecificOutput"])
-        self.assertTrue(any(self.root.iterdir()))
+        saved = list((home / ".cache" / "factory" / "tool-output").rglob("*.txt"))
+        self.assertEqual(len(saved), 1)
 
     def test_unknown_mode_is_rejected(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
