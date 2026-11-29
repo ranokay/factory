@@ -60,6 +60,12 @@ The receipt is the last block of the comment, inside a collapsed `<details>` blo
 
 The comment starts with `<!-- factory-evidence -->`. `attach` posts the new comment, then deletes the previous marked ones; if a delete fails it withdraws the new comment and exits non-zero. A run therefore replaces the previous evidence; if the withdrawal also fails, the error names both comments that remain. Attachments cannot be edited in place, which is why a rerun replaces the comment instead of updating it.
 
+## Read the Run cost ledger
+
+To judge a Factory change by its cost or its rounds, read the receipts back with `mise run run-cost-ledger -- rows` (one row per Run) or `mise run run-cost-ledger -- compare <left> <right>` (two `window:START..END` or `tag:NAME` selectors). The command is read-only: it reads the `factory-evidence` comments with `gh` and keeps no local file. Run `mise run run-cost-ledger -- --help` for the tag rule, the Token cost parsing and the statistics.
+
+A receipt whose Token cost is `unavailable (<reason>)` is missing usage and is excluded from cost statistics, never counted as zero. A receipt the command cannot parse is listed as malformed and excluded from statistics. Escaped bugs show as `pending #165` until #165 lands.
+
 ## Merge cleanup
 
 Run `cleanup` from the main checkout, not from inside the worktree. It refuses unless `gh` reports the PR merged and every surviving ref and worktree tip is the merged head, and it refuses a dirty worktree. A missing worktree, branch or evidence directory is reported as already gone, so a rerun after a partial cleanup succeeds. It never deletes a ref whose tip is not the merged head, so unpushed commits survive the refusal. The remote branch is deleted under an expected-SHA lease, and another open PR using that branch refuses the cleanup.

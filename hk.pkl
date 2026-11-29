@@ -1153,6 +1153,15 @@ steps {
           }
         }
       }
+      ["run-cost-ledger"] = new Step {
+        check = "uv run --offline --no-project --no-config --python \"$(mise which python)\" python {{root}}/scripts/run-cost-ledger-test.py"
+        tests {
+          ["rows and window or tag comparisons match the fixture set, unavailable and malformed receipts stay out of cost statistics"] {
+            run = "check"
+            expect { code = 0 }
+          }
+        }
+      }
       ["ocr-restyle"] = new Step {
         check = "uv run --script {{root}}/scripts/ocr-restyle-test.py"
         tests {

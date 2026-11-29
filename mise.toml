@@ -121,6 +121,7 @@ depends = [
   "file-promotion:test",
   "process-receipt:test",
   "evidence:test",
+  "run-cost-ledger:test",
   "pr-text:test",
   "bootstrap:test",
   "verify-skill:test",
@@ -233,6 +234,14 @@ run = "hk test --step file-promotion"
 [tasks."process-receipt:test"]
 description = "Run the process-receipt tests"
 run = "hk test --step process-receipt"
+
+[tasks."run-cost-ledger"]
+description = "Read-only Run cost ledger from factory-evidence PR comments: rows, or compare two windows or tags (run with --help)"
+run = "uv run --offline --no-project --no-config --python \"$(mise which python)\" python scripts/run-cost-ledger.py"
+
+[tasks."run-cost-ledger:test"]
+description = "Run the Run cost ledger fixture tests"
+run = "hk test --step run-cost-ledger"
 
 [tasks."evidence:test"]
 description = "Run the evidence CLI tests"
