@@ -249,7 +249,7 @@ description = "Run the Profile-scoped skill visibility fixture tests"
 run = "hk test --step skill-profiles"
 
 [tasks."skill-profiles:measure"]
-description = "Listing size of model-invocable skills, all and per Profile (run with the Profile names as arguments)"
+description = "Listing size of model-invocable skills for all skills and the universal, web and apple Profiles"
 run = "uv run --offline --no-project --no-config --python \"$(mise which python)\" python scripts/skill_profiles.py measure universal web apple"
 
 [tasks."evidence:test"]

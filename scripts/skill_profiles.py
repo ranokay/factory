@@ -42,6 +42,7 @@ HOOK_MARKER = "# factory:skill-profiles post-checkout"
 EXCLUDE_BEGIN = "# >>> factory skill-profiles >>>"
 EXCLUDE_END = "# <<< factory skill-profiles <<<"
 PROFILES_LINE = re.compile(r"^Profiles:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+FENCE = re.compile(r"^```.*?^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -110,7 +111,7 @@ def parse_frontmatter(text: str) -> dict[str, str]:
         if value.startswith("|"):
             raise SkillProfileError(f"literal block scalars are not supported: {key}")
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
+            value = value[1:-1].replace("''", "'") if value[0] == "'" else value[1:-1]
         parts[key] = [] if value in (">", ">-", ">+") else [value]
     return {name: " ".join(part for part in values if part) for name, values in parts.items()}
 
@@ -163,7 +164,8 @@ def checkout_profiles(checkout: Path, known_profiles: frozenset[str]) -> frozens
     agents = checkout / "AGENTS.md"
     if not agents.is_file():
         return None
-    match = PROFILES_LINE.search(agents.read_text(encoding="utf-8"))
+    body = FENCE.sub("", agents.read_text(encoding="utf-8"))
+    match = PROFILES_LINE.search(body)
     if not match:
         return None
     names = frozenset(match.group(1).replace(",", " ").split())
@@ -207,24 +209,27 @@ def read_text(path: Path) -> str | None:
 
 
 def replace_block(text: str, begin: str, end: str, block: list[str]) -> str:
-    lines = text.splitlines()
-    if (begin in lines) != (end in lines):
-        missing = end if begin in lines else begin
+    """Replace the managed block in text, leaving every other byte as it was."""
+    lines = text.splitlines(keepends=True)
+    bare = [line.rstrip("\r\n") for line in lines]
+    if (begin in bare) != (end in bare):
+        missing = end if begin in bare else begin
         raise SkillProfileError(f"managed block marker is missing: {missing}")
-    if begin in lines and end in lines:
-        start, stop = lines.index(begin), lines.index(end)
+    managed = [line + "\n" for line in block]
+    if begin in bare and end in bare:
+        start, stop = bare.index(begin), bare.index(end)
         if stop < start:
             raise SkillProfileError(f"block end precedes begin: {end}")
-        lines[start : stop + 1] = block
+        lines[start : stop + 1] = managed
     elif block:
-        if lines and lines[-1].strip():
-            lines.append("")
-        lines.extend(block)
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.extend(managed)
     else:
         return text
     if not any(line.strip() for line in lines):
         return ""
-    return "\n".join(lines) + "\n"
+    return "".join(lines)
 
 
 def merge_owned(
@@ -289,12 +294,11 @@ def plan_checkout(
     known = profile_names(root / "profiles")
     manifest = load_manifest(root / MANIFEST_NAME, skills, known)
     profiles = checkout_profiles(checkout, known)
-    if profiles is None:
-        return [], []
+    managed = profiles is not None
     git_dir, common = git_dirs(git_bin, checkout)
     ledger_path = git_dir / LEDGER_PATH
     ledger = read_ledger(ledger_path)
-    hidden = hidden_skills(manifest, profiles)
+    hidden = hidden_skills(manifest, profiles) if managed else []
     changes: list[Change] = []
     errors: list[str] = []
 
@@ -331,13 +335,16 @@ def plan_checkout(
 
     exclude = common / "info" / "exclude"
     exclude_current = read_text(exclude) or ""
-    exclude_block = [EXCLUDE_BEGIN, *(f"/{path.as_posix()}" for path in RENDERED), EXCLUDE_END]
+    exclude_block = [EXCLUDE_BEGIN, *(f"/{path.as_posix()}" for path in RENDERED), EXCLUDE_END] if managed else []
     exclude_next = replace_block(exclude_current, EXCLUDE_BEGIN, EXCLUDE_END, exclude_block)
     if exclude_next != exclude_current:
         changes.append(Change(exclude, exclude_next))
 
-    if tools is not None:
-        changes.append(hook_change(git_bin, checkout, common, tools))
+    if tools is not None and managed:
+        try:
+            changes.append(hook_change(git_bin, checkout, common, tools))
+        except SkillProfileError as error:
+            errors.append(str(error))
 
     ledger_next = None
     if claude_owned or opencode_owned:

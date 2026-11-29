@@ -1349,16 +1349,20 @@ def skill_profile_checkouts(home: Path, git_bin: str) -> tuple[list[Path], list[
     spec = importlib.util.spec_from_file_location("canonical_clones", ROOT / "scripts" / "canonical-clones.py")
     if spec is None or spec.loader is None:
         return [], ["cannot load scripts/canonical-clones.py"]
-    canonical = importlib.util.module_from_spec(spec)
-    sys.modules["canonical_clones"] = canonical
-    spec.loader.exec_module(canonical)
     developer = home / "Developer"
-    result = canonical.inventory([home / "Downloads" / "workspaces", developer], developer)
+    try:
+        canonical = importlib.util.module_from_spec(spec)
+        sys.modules["canonical_clones"] = canonical
+        spec.loader.exec_module(canonical)
+        result = canonical.inventory([home / "Downloads" / "workspaces", developer], developer)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        return [], [f"cannot inventory canonical clones: {error}"]
     checkouts: list[Path] = []
     errors: list[str] = []
     for entry in result["repositories"]:
         if entry["refusal"]:
-            errors.append(f"{entry['canonical']}: {entry['refusal']}")
+            # canonical-clones owns these states; a clone it cannot select is skipped, not fatal.
+            print(f"bootstrap: skill profiles skipped {entry['canonical']}: {entry['refusal']}", file=sys.stderr)
             continue
         if entry["selected"] is None:
             continue
@@ -1394,7 +1398,12 @@ def skill_profile_errors(home: Path, *, apply: bool) -> list[str]:
     )
     errors.extend(plan_errors)
     if apply:
-        skill_profiles.apply(changes)
+        try:
+            skill_profiles.apply(changes)
+        except OSError as error:
+            errors.append(f"skill profiles: render failed: {error}")
+            return errors
+        errors.extend(f"skill profiles: {display(path, home)} was not rendered" for path in skill_profiles.pending(changes))
         return errors
     for path in skill_profiles.pending(changes):
         errors.append(f"skill profiles: {display(path, home)} is not rendered; run mise run bootstrap")
@@ -1652,6 +1661,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"bootstrap: home directory does not exist: {home}", file=sys.stderr)
         return 1
     if args.skill_profiles:
+        guard = worktree_guard(home)
+        if guard:
+            for line in guard:
+                print(f"bootstrap: {line}", file=sys.stderr)
+            return 2
         errors = skill_profile_errors(home, apply=True)
         for error in errors:
             print(f"bootstrap: {error}", file=sys.stderr)

@@ -11,7 +11,7 @@ import json
 import os
 import shlex
 import shutil
-import subprocess  # nosec B404 -- git and the hook shell run from argument lists, never a shell
+import subprocess  # nosec B404 -- git runs from an argument list; /bin/sh runs only the hook text this module generates
 import sys
 import tempfile
 import unittest
@@ -85,6 +85,14 @@ class PolicyTests(unittest.TestCase):
         self.skills = sp.model_invocable_skills(ROOT / "skills")
         self.known = sp.profile_names(ROOT / "profiles")
         self.manifest = sp.load_manifest(ROOT / sp.MANIFEST_NAME, self.skills, self.known)
+
+    def test_single_quoted_frontmatter_unescapes_doubled_quotes(self) -> None:
+        self.assertEqual(sp.parse_frontmatter("---\ndescription: 'don''t'\n---\n")["description"], "don't")
+
+    def test_a_swift_repository_keeps_the_swift_skills(self) -> None:
+        hidden = sp.hidden_skills(self.manifest, frozenset({"universal", "swift"}))
+        self.assertNotIn("write-swift", hidden)
+        self.assertNotIn("periphery-scan", hidden)
 
     def test_folded_and_plain_frontmatter_parse(self) -> None:
         text = "---\nname: x\ndescription: >-\n  first line\n  second line\n---\nbody\n"
@@ -237,6 +245,12 @@ class RenderTests(unittest.TestCase):
 
 
 class BlockTests(unittest.TestCase):
+    def test_splicing_a_block_leaves_the_surrounding_bytes_alone(self) -> None:
+        text = "build \n\nnote"
+        once = sp.replace_block(text, sp.EXCLUDE_BEGIN, sp.EXCLUDE_END, [sp.EXCLUDE_BEGIN, "/x", sp.EXCLUDE_END])
+        self.assertEqual(once, f"build \n\nnote\n{sp.EXCLUDE_BEGIN}\n/x\n{sp.EXCLUDE_END}\n")
+        self.assertEqual(sp.replace_block(once, sp.EXCLUDE_BEGIN, sp.EXCLUDE_END, [sp.EXCLUDE_BEGIN, "/x", sp.EXCLUDE_END]), once)
+
     def test_a_lone_managed_block_marker_is_an_error(self) -> None:
         text = f"{sp.EXCLUDE_BEGIN}\n/.claude/settings.local.json\n"
         with self.assertRaisesRegex(sp.SkillProfileError, "missing"):
@@ -247,6 +261,39 @@ class BlockTests(unittest.TestCase):
         replaced = sp.replace_block(text, sp.EXCLUDE_BEGIN, sp.EXCLUDE_END, [sp.EXCLUDE_BEGIN, "new", sp.EXCLUDE_END])
         self.assertEqual(replaced, f"a\n{sp.EXCLUDE_BEGIN}\nnew\n{sp.EXCLUDE_END}\nb\n")
         self.assertEqual(sp.replace_block(text, sp.EXCLUDE_BEGIN, sp.EXCLUDE_END, []), "a\nb\n")
+
+
+class PlanTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp)
+
+    def test_a_foreign_hook_does_not_stop_the_project_files_from_rendering(self) -> None:
+        repo = make_repo(self.tmp, "foreign-hook-plan", "universal")
+        hook = repo / ".git" / "hooks" / "post-checkout"
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text("#!/bin/sh\necho mine\n", encoding="utf-8")
+        changes, errors = sp.plan_all([repo], GIT_BIN, tools=TOOLS)
+        self.assertTrue(any("foreign post-checkout hook" in error for error in errors), errors)
+        self.assertIn(repo / sp.CLAUDE_PATH, changes)
+
+    def test_removing_the_profiles_line_clears_what_was_rendered(self) -> None:
+        repo = make_repo(self.tmp, "stale-profiles", "universal")
+        self.assertEqual(render(repo), [])
+        (repo / "AGENTS.md").write_text("# Fixture\n", encoding="utf-8")
+        self.assertEqual(render(repo), [])
+        self.assertFalse((repo / sp.CLAUDE_PATH).exists())
+        exclude = repo / ".git" / "info" / "exclude"
+        self.assertNotIn(sp.EXCLUDE_BEGIN, exclude.read_text(encoding="utf-8") if exclude.exists() else "")
+
+    def test_a_profiles_line_inside_a_code_fence_is_not_the_declaration(self) -> None:
+        repo = make_repo(self.tmp, "fenced-profiles", "universal")
+        (repo / "AGENTS.md").write_text("# Fixture\n```\nProfiles: web\n```\nProfiles: universal\n", encoding="utf-8")
+        self.assertEqual(sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles")), frozenset({"universal"}))
 
 
 class HookTests(unittest.TestCase):
@@ -283,7 +330,7 @@ class HookTests(unittest.TestCase):
 
     def run_hook(self, cwd: Path, *args: str, home: Path | None = None) -> subprocess.CompletedProcess:
         env = {**os.environ, "HOME": str(home or self.home)}
-        return subprocess.run(["/bin/sh", "-c", sp.hook_text(TOOLS), "hook", *args], cwd=cwd, env=env, capture_output=True, text=True)  # nosec B603  # noqa: S603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list, no shell; /bin/sh runs the generated hook text under test
+        return subprocess.run(["/bin/sh", "-c", sp.hook_text(TOOLS), "hook", *args], cwd=cwd, env=env, capture_output=True, text=True)  # nosec B603  # noqa: S603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list; /bin/sh runs only the hook text this module generates
 
     def test_hook_renders_on_creation_only_and_never_fails(self) -> None:
         repo = make_repo(self.tmp, "hook-run", "universal")
@@ -319,6 +366,7 @@ class HookTests(unittest.TestCase):
             text=True,
             env=minimal,
         )
+        self.assertTrue((worktree / sp.CLAUDE_PATH).is_file(), "the worktree was not rendered")
         self.assertFalse(visible_in(worktree, "animate"))
         self.assertTrue(visible_in(worktree, "tdd"))
 

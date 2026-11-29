@@ -49,10 +49,10 @@ profiles = ["web"]
 profiles = ["web"]
 
 [skills.periphery-scan]
-profiles = ["apple"]
+profiles = ["apple", "swift"]
 
 [skills.periphery-scan-setup]
-profiles = ["apple"]
+profiles = ["apple", "swift"]
 
 [skills.write-swift]
-profiles = ["apple"]
+profiles = ["apple", "swift"]
