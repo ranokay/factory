@@ -1364,8 +1364,7 @@ def skill_profile_checkouts(home: Path, git_bin: str) -> tuple[list[Path], list[
     errors: list[str] = []
     for entry in result["repositories"]:
         if entry["refusal"]:
-            # canonical-clones owns these states; a clone it cannot select is skipped, not fatal.
-            print(f"bootstrap: skill profiles skipped {entry['canonical']}: {entry['refusal']}", file=sys.stderr)
+            errors.append(f"{entry['canonical']}: {entry['refusal']}")
             continue
         if entry["selected"] is None:
             continue
@@ -1727,16 +1726,14 @@ def main(argv: list[str] | None = None) -> int:
     if not setup_github_ssh(home):
         return 1
     profile_errors = skill_profile_errors(home, apply=True)
-    if profile_errors:
-        for error in profile_errors:
-            print(f"bootstrap: {error}", file=sys.stderr)
-        return 1
+    for error in profile_errors:
+        print(f"bootstrap: {error}", file=sys.stderr)
     tools_present_before = all(skill_present(name) for name in read_tool_skills())
     errors = install_tool_skills(home)
     discovery_code = discovery(home)
     for error in errors:
         print(f"bootstrap: {error}", file=sys.stderr)
-    if errors or discovery_code != 0:
+    if errors or discovery_code != 0 or profile_errors:
         return 1
     if not changes and not guard_changed and not codex_hooks_changed and tools_present_before:
         print("Already bootstrapped: no changes.")

@@ -42,7 +42,6 @@ HOOK_MARKER = "# factory:skill-profiles post-checkout"
 EXCLUDE_BEGIN = "# >>> factory skill-profiles >>>"
 EXCLUDE_END = "# <<< factory skill-profiles <<<"
 PROFILES_LINE = re.compile(r"^Profiles:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
-FENCE = re.compile(r"^```.*?^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -160,12 +159,26 @@ def load_manifest(path: Path, skills: dict[str, str], known_profiles: frozenset[
     return manifest
 
 
+def outside_fences(agents: Path) -> str:
+    """AGENTS.md text outside its code fences; an unclosed fence is an error, not a silent skip."""
+    kept: list[str] = []
+    fenced = False
+    for line in agents.read_text(encoding="utf-8").splitlines(keepends=True):
+        if line.startswith("```"):
+            fenced = not fenced
+            continue
+        if not fenced:
+            kept.append(line)
+    if fenced:
+        raise SkillProfileError(f"{agents} has an unclosed code fence")
+    return "".join(kept)
+
+
 def checkout_profiles(checkout: Path, known_profiles: frozenset[str]) -> frozenset[str] | None:
     agents = checkout / "AGENTS.md"
     if not agents.is_file():
         return None
-    body = FENCE.sub("", agents.read_text(encoding="utf-8"))
-    match = PROFILES_LINE.search(body)
+    match = PROFILES_LINE.search(outside_fences(agents))
     if not match:
         return None
     names = frozenset(match.group(1).replace(",", " ").split())

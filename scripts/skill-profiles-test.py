@@ -297,6 +297,12 @@ class PlanTests(unittest.TestCase):
         exclude = repo / ".git" / "info" / "exclude"
         self.assertNotIn(sp.EXCLUDE_BEGIN, exclude.read_text(encoding="utf-8") if exclude.exists() else "")
 
+    def test_an_unclosed_code_fence_is_an_error_not_a_silent_skip(self) -> None:
+        repo = make_repo(self.tmp, "unclosed-fence", "universal")
+        (repo / "AGENTS.md").write_text("# Fixture\n```\nProfiles: web\nProfiles: universal\n", encoding="utf-8")
+        with self.assertRaisesRegex(sp.SkillProfileError, "unclosed code fence"):
+            sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles"))
+
     def test_a_profiles_line_inside_a_code_fence_is_not_the_declaration(self) -> None:
         repo = make_repo(self.tmp, "fenced-profiles", "universal")
         (repo / "AGENTS.md").write_text("# Fixture\n```\nProfiles: web\n```\nProfiles: universal\n", encoding="utf-8")
