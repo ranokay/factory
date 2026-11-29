@@ -477,10 +477,14 @@ def render_claude_settings(path: Path, wanted: Sequence[str], scoped_names: Set[
 
 
 def claude_trusted(home: Path, project: Path) -> bool:
-    document = read_json_object(config_paths(home)["claude-code"])
-    projects = document.get("projects", {})
-    entry = projects.get(str(project), {}) if isinstance(projects, dict) else {}
-    return isinstance(entry, dict) and entry.get("hasTrustDialogAccepted") is True
+    path = config_paths(home)["claude-code"]
+    projects = read_json_object(path).get("projects", {})
+    if not isinstance(projects, dict):
+        raise SyncError(f"{path}: projects must be an object")
+    entry = projects.get(str(project), {})
+    if not isinstance(entry, dict):
+        raise SyncError(f"{path}: projects entry for {project} must be an object")
+    return entry.get("hasTrustDialogAccepted") is True
 
 
 def codex_trusted(home: Path, project: Path) -> bool:
