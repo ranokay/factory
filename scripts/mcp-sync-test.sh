@@ -689,7 +689,7 @@ case_project_drift() {
 	[ "$code" -eq 0 ] || fail "the render did not repair the approval state: $output"
 	[ -n "$(find "$project" -name '*.backup-*' -type f | head -n 1)" ] || fail "the repair wrote no backup to test against"
 	status=$(git -C "$project" status --porcelain --untracked-files=all)
-	expect_not_contains "$status" "backup"
+	[ "$status" = "?? AGENTS.md" ] || fail "a repair left untracked files besides the fixture's AGENTS.md: $status"
 	run_project --check
 	[ "$code" -eq 0 ] || fail "the check still reports drift: $output"
 	exclude_file
@@ -714,6 +714,7 @@ case_project_exclude() {
 	exclude_file
 	if grep -qxF /opencode.json "$exclude"; then fail "an already ignored path was added to the exclude file"; fi
 	grep -qxF /.mcp.json "$exclude" || fail "an unignored path was not excluded"
+	grep -qxF '/opencode.json.backup-*' "$exclude" || fail "the backup of an already ignored config was not excluded"
 	cmp -s "$project/.gitignore" "$case_dir/expected-gitignore" || fail "the render edited the tracked .gitignore"
 	plain=$case_dir/plain
 	mkdir -p "$plain"

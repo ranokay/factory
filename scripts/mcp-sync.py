@@ -103,7 +103,7 @@ def validate_profile(name: str, profiles_dir: Path, where: str) -> None:
 
 
 def validate_server(path: Path, name: str, spec: Mapping, profiles_dir: Path, scoped: bool) -> None:
-    if not isinstance(spec, dict):
+    if not isinstance(spec, Mapping):
         raise SyncError(f"{path}: server {name} must be an object")
     transport = spec.get("transport")
     if transport not in ("stdio", "http"):
@@ -147,14 +147,7 @@ def validate_server(path: Path, name: str, spec: Mapping, profiles_dir: Path, sc
 
 
 def load_registry(path: Path, profiles_dir: Path = PROFILES_DIR) -> Registry:
-    try:
-        data = json.loads(path.read_text())
-    except OSError as error:
-        raise SyncError(f"{path}: {error}") from None
-    except ValueError as error:
-        raise SyncError(f"{path}: {error}") from None
-    if not isinstance(data, dict):
-        raise SyncError(f"{path}: expected a JSON object")
+    data = load_json_object(path)
     servers = data.get("servers")
     if not isinstance(servers, dict) or not servers:
         raise SyncError(f"{path}: servers must be a non-empty object")
@@ -494,6 +487,16 @@ def codex_trusted(home: Path, project: Path) -> bool:
     return isinstance(entry, dict) and entry.get("trust_level") == "trusted"
 
 
+def git_ignores(root: Path, git: str, rel: str) -> bool:
+    result = subprocess.run(
+        [git, "-C", str(root), "check-ignore", "-q", "--", rel],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode not in (0, 1):
+        raise SyncError(f"{root}: git check-ignore failed for {rel}")
+    return result.returncode == 0
+
+
 def git_exclude(root: Path, rels: Sequence[str], check: bool, changed: list[str], notes: list[str]) -> None:
     if not rels:
         return
@@ -510,16 +513,10 @@ def git_exclude(root: Path, rels: Sequence[str], check: bool, changed: list[str]
         exclude = root / exclude
     needed = []
     for rel in rels:
-        ignored = subprocess.run(
-            [git, "-C", str(root), "check-ignore", "-q", "--", rel],
-            capture_output=True, text=True, check=False,
-        )
-        if ignored.returncode == 0:
-            continue
-        if ignored.returncode != 1:
-            raise SyncError(f"{root}: git check-ignore failed for {rel}")
-        needed.append(f"/{rel}")
-        needed.append(f"/{rel}.backup-*")
+        if not git_ignores(root, git, rel):
+            needed.append(f"/{rel}")
+        if not git_ignores(root, git, f"{rel}.backup-probe"):
+            needed.append(f"/{rel}.backup-*")
     current = read_or_default(exclude, "")
     lines = current.splitlines()
     missing = [line for line in needed if line not in lines]
