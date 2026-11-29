@@ -5,7 +5,7 @@ steps {
     steps {
       ["golangci-lint"] = new Step {
         glob = "**/*.go"
-        check = "golangci-lint run ./..."
+        check = "golangci-lint run --allow-parallel-runners ./..."
         tests {
           ["rejects an unused variable"] {
             run = "check"

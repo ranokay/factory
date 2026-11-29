@@ -921,6 +921,16 @@ steps {
             env { ["BOOTSTRAP_CASE"] = "secret-guard-version" }
             expect { code = 0 }
           }
+          ["bootstrap removes a retired Codex rewrite hook and keeps unrelated entries"] {
+            run = "check"
+            env { ["BOOTSTRAP_CASE"] = "retired-rewrite" }
+            expect { code = 0 }
+          }
+          ["bootstrap installs the output cap for Claude and Codex and reports drift"] {
+            run = "check"
+            env { ["BOOTSTRAP_CASE"] = "output-cap" }
+            expect { code = 0 }
+          }
           ["bootstrap installs Run hooks and both plugins and reports their drift"] {
             run = "check"
             env { ["BOOTSTRAP_CASE"] = "run-guard" }

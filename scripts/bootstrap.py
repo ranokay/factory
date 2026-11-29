@@ -54,6 +54,7 @@ PROMOTION_LOG = Path("Library") / "Logs" / "factory-promotion-consolidate.log"
 PROMOTION_ERROR_LOG = Path("Library") / "Logs" / "factory-promotion-consolidate-error.log"
 SECRET_GUARD_TIMEOUT = 15
 RUN_GUARD_TIMEOUT = 35
+OUTPUT_CAP_TIMEOUT = 15
 MIN_CLAUDE_CODE_VERSION = (2, 1, 295)
 AGENT_SOCKET = Path("Library") / "Group Containers" / "2BUA8C4S2C.com.1password" / "t" / "agent.sock"
 SSH_MARKER = "# Factory: github.com through the 1Password SSH agent"
@@ -102,6 +103,7 @@ def desired_links(home: Path) -> list[Link]:
         Link(opencode / "AGENTS.md", agents / "AGENTS.md"),
         Link(opencode / "plugins" / "factory-secret-guard.ts", agents / "tools" / "opencode" / "secret-guard.ts"),
         Link(opencode / "plugins" / "factory-run-guard.ts", agents / "tools" / "opencode" / "run-guard.ts"),
+        Link(opencode / "plugins" / "factory-output-cap.ts", agents / "tools" / "opencode" / "output-cap.ts"),
     ]
 
 
@@ -457,6 +459,104 @@ def run_guard_settings_current(home: Path, settings: object) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class HookSpec:
+    event: str
+    guard: str
+    mode: str
+    matcher: str
+    timeout: int
+    on_failure: str | None
+
+
+OUTPUT_CLAUDE_HOOKS = (HookSpec("PostToolUse", "output_cap", "claude", "*", OUTPUT_CAP_TIMEOUT, "block"),)
+OUTPUT_CODEX_HOOKS = (HookSpec("PostToolUse", "output_cap", "codex", "*", OUTPUT_CAP_TIMEOUT, None),)
+RETIRED_CODEX_HOOKS = (HookSpec("PreToolUse", "codex_rewrite", "codex", "Bash", OUTPUT_CAP_TIMEOUT, None),)
+
+
+def hook_command_entry(home: Path, spec: HookSpec) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "type": "command",
+        "command": f"{shlex.quote(str(home / '.agents' / 'tools' / 'run'))} {spec.guard} {spec.mode}",
+        "timeout": spec.timeout,
+    }
+    if spec.on_failure is not None:
+        entry["onFailure"] = spec.on_failure
+    return entry
+
+
+def managed_hook_groups(home: Path, groups: list[object], spec: HookSpec) -> list[dict[str, object]]:
+    return [
+        group
+        for group in groups
+        if isinstance(group, dict)
+        and any(
+            isinstance(command, dict) and managed_guard_command(home, command.get("command"), spec.guard, spec.mode)
+            for command in (group.get("hooks") if isinstance(group.get("hooks"), list) else [])
+        )
+    ]
+
+
+def hooks_current(home: Path, settings: dict[str, object], specs: tuple[HookSpec, ...]) -> bool:
+    hooks = settings.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    for spec in specs:
+        groups = hooks.get(spec.event)
+        if not isinstance(groups, list):
+            return False
+        managed = managed_hook_groups(home, groups, spec)
+        wanted = [hook_command_entry(home, spec)]
+        if len(managed) != 1 or managed[0].get("matcher") != spec.matcher or managed[0].get("hooks") != wanted:
+            return False
+    return True
+
+
+def strip_hooks(home: Path, settings: dict[str, object], specs: tuple[HookSpec, ...]) -> None:
+    hooks = settings.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError("hooks must be a JSON object")
+    for spec in specs:
+        if spec.event not in hooks:
+            continue
+        groups = hooks[spec.event]
+        if not isinstance(groups, list):
+            raise ValueError(f"{spec.event} hooks must be a JSON array")
+        kept = []
+        for group in groups:
+            if not isinstance(group, dict) or not isinstance(group.get("hooks", []), list):
+                raise ValueError(f"{spec.event} contains a malformed hook group")
+            commands = group.get("hooks", [])
+            remaining = [
+                command
+                for command in commands
+                if not (isinstance(command, dict) and managed_guard_command(home, command.get("command"), spec.guard, spec.mode))
+            ]
+            if len(remaining) == len(commands):
+                kept.append(group)
+            elif remaining:
+                kept.append({**group, "hooks": remaining})
+        hooks[spec.event] = kept
+
+
+def retired_hooks_present(home: Path, settings: dict[str, object]) -> bool:
+    hooks = settings.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    for spec in RETIRED_CODEX_HOOKS:
+        groups = hooks.get(spec.event, [])
+        if isinstance(groups, list) and managed_hook_groups(home, groups, spec):
+            return True
+    return False
+
+
+def render_hooks(home: Path, settings: dict[str, object], specs: tuple[HookSpec, ...]) -> None:
+    strip_hooks(home, settings, specs)
+    hooks = settings["hooks"]
+    for spec in specs:
+        hooks.setdefault(spec.event, []).append({"matcher": spec.matcher, "hooks": [hook_command_entry(home, spec)]})
+
+
 def render_secret_guard_settings(home: Path) -> str:
     path = home / ".claude" / "settings.json"
     current = path.read_text() if path.is_file() else ""
@@ -545,6 +645,7 @@ def render_secret_guard_settings(home: Path) -> str:
         if not found:
             rendered.append(wanted_group)
         hooks[event] = rendered
+    render_hooks(home, settings, OUTPUT_CLAUDE_HOOKS)
     return json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -556,7 +657,11 @@ def install_secret_guard(home: Path) -> bool:
     current = path.read_text() if path.is_file() else ""
     if current.strip():
         settings = json.loads(current)
-        if secret_guard_settings_current(home, settings) and run_guard_settings_current(home, settings):
+        if (
+            secret_guard_settings_current(home, settings)
+            and run_guard_settings_current(home, settings)
+            and hooks_current(home, settings, OUTPUT_CLAUDE_HOOKS)
+        ):
             print(f"bootstrap: {display(path, home)} is current")
             return False
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1160,6 +1265,10 @@ def secret_guard_errors(home: Path) -> list[str]:
             errors.append(
                 f"Factory Run guard: {display(settings, home)} is missing or stale; run mise run bootstrap"
             )
+        if not hooks_current(home, parsed, OUTPUT_CLAUDE_HOOKS):
+            errors.append(
+                f"Factory output cap: {display(settings, home)} is missing or stale; run mise run bootstrap"
+            )
     plugin = config_home(home) / "opencode" / "plugins" / "factory-secret-guard.ts"
     target = home / ".agents" / "tools" / "opencode" / "secret-guard.ts"
     if resolved_link(plugin) != target.resolve(strict=False) or not target.is_file():
@@ -1172,6 +1281,64 @@ def secret_guard_errors(home: Path) -> list[str]:
         errors.append(
             f"Factory Run guard: {display(run_plugin, home)} is missing or stale; run mise run bootstrap"
         )
+    return errors
+
+
+def codex_hooks_path(home: Path) -> Path:
+    return codex_home(home) / "hooks.json"
+
+
+def load_codex_hooks(path: Path) -> dict[str, object]:
+    current = path.read_text() if path.is_file() else ""
+    doc = json.loads(current) if current.strip() else {}
+    if not isinstance(doc, dict):
+        raise ValueError("Codex hooks.json must be a JSON object")
+    return doc
+
+
+def codex_hooks_current(home: Path, doc: dict[str, object]) -> bool:
+    return hooks_current(home, doc, OUTPUT_CODEX_HOOKS) and not retired_hooks_present(home, doc)
+
+
+def install_codex_hooks(home: Path) -> bool:
+    path = codex_hooks_path(home)
+    doc = load_codex_hooks(path)
+    if codex_hooks_current(home, doc):
+        print(f"bootstrap: {display(path, home)} is current")
+        return False
+    strip_hooks(home, doc, RETIRED_CODEX_HOOKS)
+    render_hooks(home, doc, OUTPUT_CODEX_HOOKS)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        backup = backup_path(path, stamp)
+        shutil.copy2(path, backup)
+        print(f"bootstrap: backed up {display(path, home)} -> {display(backup, home)}")
+    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+    print(
+        f"bootstrap: installed the Factory output cap in {display(path, home)}; "
+        "Codex keeps it inactive until you review and trust it in Codex /hooks"
+    )
+    return True
+
+
+def output_guard_errors(home: Path) -> list[str]:
+    errors = []
+    codex = codex_hooks_path(home)
+    try:
+        parsed = load_codex_hooks(codex)
+    except (OSError, ValueError) as error:
+        errors.append(f"Factory output cap: {display(codex, home)} is invalid: {error}")
+    else:
+        if not codex_hooks_current(home, parsed):
+            errors.append(
+                f"Factory output cap: {display(codex, home)} is missing or stale; run mise run bootstrap, "
+                "then trust it in Codex /hooks"
+            )
+    plugin = config_home(home) / "opencode" / "plugins" / "factory-output-cap.ts"
+    target = home / ".agents" / "tools" / "opencode" / "output-cap.ts"
+    if resolved_link(plugin) != target.resolve(strict=False) or not target.is_file():
+        errors.append(f"Factory output cap: {display(plugin, home)} is missing or stale; run mise run bootstrap")
     return errors
 
 
@@ -1190,6 +1357,7 @@ def discovery(home: Path) -> int:
     errors.extend(verify_skill_maintenance_agent_errors(home))
     errors.extend(promotion_consolidate_agent_errors(home))
     errors.extend(secret_guard_errors(home))
+    errors.extend(output_guard_errors(home))
     errors.extend(github_push_errors())
     reference_check = mcp_sync(home, "--check-references")
     if reference_check.returncode != 0:
@@ -1451,6 +1619,11 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as error:
         print(f"bootstrap: cannot install the Factory secret guard: {error}", file=sys.stderr)
         return 1
+    try:
+        codex_hooks_changed = install_codex_hooks(home)
+    except (OSError, ValueError) as error:
+        print(f"bootstrap: cannot install the Factory output cap for Codex: {error}", file=sys.stderr)
+        return 1
     apply_links(changes, home)
     if not provision_op_token(home, args.rotate_op_token):
         return 1
@@ -1473,7 +1646,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"bootstrap: {error}", file=sys.stderr)
     if errors or discovery_code != 0:
         return 1
-    if not changes and not guard_changed and tools_present_before:
+    if not changes and not guard_changed and not codex_hooks_changed and tools_present_before:
         print("Already bootstrapped: no changes.")
     else:
         work = []
@@ -1481,6 +1654,8 @@ def main(argv: list[str] | None = None) -> int:
             work.append(f"{len(changes)} link change(s)")
         if guard_changed:
             work.append("secret guard installed")
+        if codex_hooks_changed:
+            work.append("Codex output cap installed (trust it in Codex /hooks)")
         if not tools_present_before:
             work.append("tool skills installed")
         print("bootstrap: complete with " + ", ".join(work))
