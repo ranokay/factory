@@ -171,13 +171,13 @@ class FixtureSetTests(unittest.TestCase):
         row = self.by_pr()[("ranokay/factory", 69)]
         self.assertEqual((row["status"], row["fallback"], row["attempts"], row["gates"]), ("usage", "yes", 2, 1))
         self.assertEqual((row["usage"]["input"], row["usage"]["cache_read"], row["usage"]["reasoning"], row["usage"]["output"]),
-                         (451637, 1139456, 5484, 1598))
+                          (451637, 1139456, 5484, 1598))
         self.assertEqual(row["tag"], "v0.4.0")
 
     def test_attach_rendered_body_reads_as_a_receipt(self):
         row = self.by_pr()[("ranokay/factory", 110)]
         self.assertEqual((row["status"], row["model"], row["variant"], row["fallback"], row["attempts"]),
-                         ("missing", MODEL, "max", "no", 1))
+                          ("missing", MODEL, "max", "no", 1))
         self.assertEqual(row["reason"], "unavailable (the harness reports no token usage)")
 
     def test_a_receipt_heading_in_an_unknown_layout_is_malformed_not_no_receipt(self):
@@ -213,6 +213,10 @@ class FixtureSetTests(unittest.TestCase):
             "- Token cost: 999 input",
         ])
         row = self.single_body_row(body)
+        self.assertEqual((row["status"], row["usage"]["input"]), ("usage", 1))
+
+    def test_an_unclosed_fence_is_not_a_fence_so_the_receipt_is_still_read(self):
+        row = self.single_body_row("<!-- factory-evidence -->\n```\n" + receipt("1 input"))
         self.assertEqual((row["status"], row["usage"]["input"]), ("usage", 1))
 
     def test_a_receipt_heading_inside_a_code_fence_is_not_a_receipt(self):

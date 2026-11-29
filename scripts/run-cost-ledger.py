@@ -111,6 +111,8 @@ def parse_receipt(body):
             fenced = not fenced
         elif not fenced and RECEIPT_HEADING.fullmatch(line):
             starts.append(index)
+    if fenced:
+        starts = [index for index, line in enumerate(lines) if RECEIPT_HEADING.fullmatch(line)]
     if not starts:
         raise NoReceipt("no receipt")
     start = starts[0]
@@ -424,7 +426,7 @@ def comparison(label, rows, selector):
         "  sum of input, cache read, cache write and output per Run: "
         + describe(total, "no Run reports all four components")
     )
-    lines.append(f"  attempts per Run: {describe(summarize([row['attempts'] for row in parsed]), 'no Run has a receipt')}")
+    lines.append(f"  attempts per Run: {describe(summarize([row['attempts'] for row in parsed]), 'no Run has a readable receipt with usable cost')}")
     fallback_count = sum(1 for row in parsed if row["fallback"] == "yes")
     rate = f"{fallback_count} of {len(parsed)} ({fallback_count / len(parsed):.0%})" if parsed else "no Run"
     lines.append(f"  fallback rate: {rate}")
