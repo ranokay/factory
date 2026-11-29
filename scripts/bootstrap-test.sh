@@ -1626,7 +1626,11 @@ assert post[1] == {
 	"hooks": [{"type": "command", "command": f"{runner} output_cap claude", "timeout": 15, "onFailure": "block"}],
 }, post
 codex = json.loads((home / ".codex" / "hooks.json").read_text())
-assert codex["hooks"]["PreToolUse"] == [{"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-pre", "timeout": 5}]}]
+assert codex["hooks"]["PreToolUse"][0] == {"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-pre", "timeout": 5}]}
+assert codex["hooks"]["PreToolUse"][1] == {
+	"matcher": "Bash",
+	"hooks": [{"type": "command", "command": f"{runner} codex_rewrite codex", "timeout": 15}],
+}, codex["hooks"]["PreToolUse"]
 assert codex["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"].endswith("prompt-secrets.sh'")
 assert codex["hooks"]["PostToolUse"] == [
 	{"matcher": "*", "hooks": [{"type": "command", "command": f"{runner} output_cap codex", "timeout": 15}]}

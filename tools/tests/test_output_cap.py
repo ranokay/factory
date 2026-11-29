@@ -12,6 +12,7 @@ import stat
 import subprocess  # nosec B404 -- the fixture drives the local hook entry point
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -38,6 +39,10 @@ def large_text(error: str | None = None) -> str:
 def github_token() -> str:
     alphabet = string.ascii_letters + string.digits
     return "ghp_" + "".join(secrets.choice(alphabet) for _ in range(36))
+
+
+def codex_payload(response: str) -> dict:
+    return {"session_id": "codex-session", "tool_use_id": "codex-call", "tool_name": "Bash", "tool_response": response}
 
 
 class OutputCapTests(unittest.TestCase):
@@ -138,6 +143,7 @@ class OutputCapTests(unittest.TestCase):
         stdout = hook["hookSpecificOutput"]["updatedToolOutput"]["stdout"]
         self.assertIn(error, stdout)
         self.assertIn(str(persisted), stdout)
+        self.assertNotIn("persistedOutputPath", hook["hookSpecificOutput"]["updatedToolOutput"])
         self.assertFalse(self.root.exists())
 
     def test_bash_persisted_output_outside_claude_data_directory_fails_loudly(self) -> None:
@@ -178,6 +184,25 @@ class OutputCapTests(unittest.TestCase):
         self.assertIn(errors[-1], kept)
         self.assertIn(str(saved), marker[0])
 
+    def test_sessions_older_than_retention_are_pruned_and_symlinks_are_not_followed(self) -> None:
+        old_session = self.root / "old-session"
+        old_session.mkdir(parents=True)
+        (old_session / "stale.txt").write_text("stale", encoding="utf-8")
+        fresh_session = self.root / "fresh-session"
+        fresh_session.mkdir()
+        outside = Path(self.temporary.name) / "outside"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("keep", encoding="utf-8")
+        (self.root / "link").symlink_to(outside, target_is_directory=True)
+        eight_days_ago = time.time() - (output_cap.RETENTION_DAYS + 1) * 86400
+        os.utime(old_session, (eight_days_ago, eight_days_ago))
+        os.utime(self.root / "link", (eight_days_ago, eight_days_ago), follow_symlinks=False)
+        output_cap.claude_hook(self.read_payload(large_text()), self.root)
+        self.assertFalse(old_session.exists())
+        self.assertTrue(fresh_session.is_dir())
+        self.assertTrue((outside / "keep.txt").is_file())
+        self.assertTrue((self.root / "link").is_symlink())
+
     def test_saved_file_is_owner_only_and_outside_repository(self) -> None:
         hook = output_cap.claude_hook(self.read_payload(large_text()), self.root)
         assert hook is not None
@@ -203,7 +228,7 @@ class OutputCapTests(unittest.TestCase):
 
     def test_codex_secret_blocks_with_rule_id_and_no_file(self) -> None:
         token = github_token()
-        result = output_cap.codex_hook({"tool_response": f"printed {token}"})
+        result = output_cap.codex_hook(codex_payload(f"printed {token}"), self.root)
         assert result is not None
         self.assertEqual(result["decision"], "block")
         self.assertNotIn(token, result["reason"])
@@ -211,11 +236,31 @@ class OutputCapTests(unittest.TestCase):
 
     def test_codex_fallback_warning_surfaces_as_system_message(self) -> None:
         with mock.patch.object(output_cap, "rule_ids", return_value=([], "gitleaks not found")):
-            result = output_cap.codex_hook({"tool_response": "clean output"})
+            result = output_cap.codex_hook(codex_payload("clean output"), self.root)
         self.assertEqual(result, {"systemMessage": "Factory output guard warning: gitleaks not found"})
 
-    def test_codex_clean_large_output_is_never_condensed(self) -> None:
-        self.assertIsNone(output_cap.codex_hook({"tool_response": large_text()}))
+    def test_codex_large_output_is_condensed_into_the_block_reason_and_saved(self) -> None:
+        error = "FAILED tests/test_codex.py::test_carrier - AssertionError"
+        result = output_cap.codex_hook(codex_payload(large_text(error)), self.root)
+        assert result is not None
+        self.assertEqual(result["decision"], "block")
+        self.assertIn(error, result["reason"])
+        self.assertIn("output capped", result["reason"])
+        saved = next(self.root.rglob("*.txt"))
+        self.assertIn(str(saved), result["reason"])
+        self.assertEqual(saved.read_text(encoding="utf-8"), large_text(error))
+
+    def test_codex_condensed_reason_fits_codex_display_and_keeps_middle_errors(self) -> None:
+        error = "ERROR: codex middle failure must survive"
+        text = "\n".join(f"row {i:05d} " + "c" * 80 for i in range(200)) + "\n" + error + "\n" + "\n".join(f"row {i:05d} " + "c" * 80 for i in range(200, 400))
+        result = output_cap.codex_hook(codex_payload(text), self.root)
+        assert result is not None
+        self.assertLessEqual(len(result["reason"]), 10_000)
+        self.assertIn(error, result["reason"])
+
+    def test_codex_clean_small_output_is_untouched(self) -> None:
+        self.assertIsNone(output_cap.codex_hook(codex_payload("ok\n"), self.root))
+        self.assertFalse(self.root.exists())
 
     def test_opencode_without_a_call_id_fails_loudly_and_writes_nothing(self) -> None:
         with self.assertRaises(ValueError):
@@ -230,7 +275,7 @@ class OutputCapTests(unittest.TestCase):
 
     def test_codex_missing_tool_response_fails_loudly(self) -> None:
         with self.assertRaises(ValueError):
-            output_cap.codex_hook({"tool_name": "Bash"})
+            output_cap.codex_hook({"tool_name": "Bash", "session_id": "s", "tool_use_id": "t"}, self.root)
 
     def test_cli_reads_payload_and_writes_claude_replacement(self) -> None:
         home = Path(self.temporary.name) / "home"

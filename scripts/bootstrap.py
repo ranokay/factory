@@ -470,7 +470,10 @@ class HookSpec:
 
 
 OUTPUT_CLAUDE_HOOKS = (HookSpec("PostToolUse", "output_cap", "claude", "*", OUTPUT_CAP_TIMEOUT, "block"),)
-OUTPUT_CODEX_HOOKS = (HookSpec("PostToolUse", "output_cap", "codex", "*", OUTPUT_CAP_TIMEOUT, None),)
+OUTPUT_CODEX_HOOKS = (
+    HookSpec("PreToolUse", "codex_rewrite", "codex", "Bash", OUTPUT_CAP_TIMEOUT, None),
+    HookSpec("PostToolUse", "output_cap", "codex", "*", OUTPUT_CAP_TIMEOUT, None),
+)
 
 
 def hook_command_entry(home: Path, spec: HookSpec) -> dict[str, object]:

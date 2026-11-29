@@ -5,7 +5,9 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,13 @@ CAP_CHARS = 30_000
 HEAD_CHARS = 15_000
 TAIL_CHARS = 10_000
 ERROR_CEILING_CHARS = 4 * CAP_CHARS
+RETENTION_DAYS = 7
+# Codex re-truncates a PostToolUse block reason to about 10,000 characters, keeping only head and tail, so the
+# Codex budget keeps the whole condensed reason, error lines included, inside that display.
+CODEX_CAP_CHARS = 9_000
+CODEX_HEAD_CHARS = 3_000
+CODEX_TAIL_CHARS = 2_000
+CODEX_ERROR_CEILING_CHARS = 3_000
 OUTPUT_ROOT = Path.home() / ".cache" / "factory" / "tool-output"
 CLAUDE_ROOT = Path.home() / ".claude"
 ERROR_PATTERN = re.compile(r"error|exception|traceback|fatal|panic|failed|FAIL", re.IGNORECASE)
@@ -28,7 +37,20 @@ def safe_name(value: object) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "", str(value))[:80] or "unknown"
 
 
+def prune_old_sessions(root: Path, now: float) -> None:
+    if not root.is_dir():
+        return
+    cutoff = now - RETENTION_DAYS * 86400
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                shutil.rmtree(entry.path)
+
+
 def save_full_output(root: Path, session: str, label: str, text: str) -> Path:
+    prune_old_sessions(root, time.time())
     directory = root / safe_name(session)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
@@ -39,10 +61,10 @@ def save_full_output(root: Path, session: str, label: str, text: str) -> Path:
     return path
 
 
-def keep_error_lines(errors: list[str]) -> tuple[list[str], int]:
-    if sum(len(line) + 1 for line in errors) <= ERROR_CEILING_CHARS:
+def keep_error_lines(errors: list[str], ceiling: int) -> tuple[list[str], int]:
+    if sum(len(line) + 1 for line in errors) <= ceiling:
         return errors, 0
-    half = ERROR_CEILING_CHARS // 2
+    half = ceiling // 2
     front: list[str] = []
     used = 0
     for line in errors:
@@ -61,13 +83,13 @@ def keep_error_lines(errors: list[str]) -> tuple[list[str], int]:
     return front + back, len(errors) - len(front) - len(back)
 
 
-def condense(text: str, path: Path) -> str:
-    middle = text[HEAD_CHARS : len(text) - TAIL_CHARS]
+def condense(text: str, path: Path, head: int = HEAD_CHARS, tail: int = TAIL_CHARS, ceiling: int = ERROR_CEILING_CHARS) -> str:
+    middle = text[head : len(text) - tail]
     errors = [line for line in middle.splitlines() if ERROR_PATTERN.search(line)]
-    kept, elided = keep_error_lines(errors)
+    kept, elided = keep_error_lines(errors, ceiling)
     parts = [
         f"[output capped: {len(text)} chars; full output: {path}]",
-        text[:HEAD_CHARS],
+        text[:head],
         f"[... {len(middle)} chars elided; full output: {path}]",
     ]
     if kept:
@@ -75,7 +97,7 @@ def condense(text: str, path: Path) -> str:
         parts.extend(kept)
     if elided:
         parts.append(f"[{elided} more error lines elided; full output: {path}]")
-    parts.append(text[len(text) - TAIL_CHARS :])
+    parts.append(text[len(text) - tail :])
     return "\n".join(parts)
 
 
@@ -122,6 +144,9 @@ def claude_response(payload: dict[str, Any], root: Path, claude_root: Path = CLA
             full, path = persisted
             if len(full) > CAP_CHARS:
                 updated["stdout"] = condense(full, path)
+                # Claude substitutes its own preview while these keys remain; the condensed text names the same file.
+                updated.pop("persistedOutputPath", None)
+                updated.pop("persistedOutputSize", None)
                 changed = True
         elif (capped := cap_text(response["stdout"], root, session, f"{label}-stdout")) is not None:
             updated["stdout"] = capped
@@ -172,7 +197,7 @@ def opencode_hook(payload: dict[str, Any], root: Path) -> dict[str, Any]:
     return result
 
 
-def codex_hook(payload: dict[str, Any]) -> dict[str, Any] | None:
+def codex_hook(payload: dict[str, Any], root: Path) -> dict[str, Any] | None:
     response = payload.get("tool_response")
     if response is None:
         raise ValueError("Codex hook input has no tool_response")
@@ -180,6 +205,15 @@ def codex_hook(payload: dict[str, Any]) -> dict[str, Any] | None:
     findings, warning = rule_ids(text)
     if findings:
         return {"decision": "block", "reason": "Factory output guard: " + ", ".join(findings)}
+    session = required_string(payload, "session_id")
+    label = required_string(payload, "tool_use_id")
+    capped = None
+    if len(text) > CODEX_CAP_CHARS:
+        path = save_full_output(root, session, label, text)
+        capped = condense(text, path, CODEX_HEAD_CHARS, CODEX_TAIL_CHARS, CODEX_ERROR_CEILING_CHARS)
+    if capped is not None:
+        reason = capped if warning is None else f"Factory output guard warning: {warning}\n{capped}"
+        return {"decision": "block", "reason": reason}
     if warning:
         return {"systemMessage": f"Factory output guard warning: {warning}"}
     return None
@@ -202,7 +236,7 @@ def main(argv: list[str], stdin: Any = sys.stdin, stdout: Any = sys.stdout, root
         if mode == "claude":
             output = claude_hook(payload, root)
         elif mode == "codex":
-            output = codex_hook(payload)
+            output = codex_hook(payload, root)
         else:
             output = opencode_hook(payload, root)
     except ValueError as error:
