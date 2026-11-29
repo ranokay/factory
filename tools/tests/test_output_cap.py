@@ -13,6 +13,7 @@ import subprocess  # nosec B404 -- the fixture drives the local hook entry point
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -207,6 +208,11 @@ class OutputCapTests(unittest.TestCase):
         self.assertEqual(result["decision"], "block")
         self.assertNotIn(token, result["reason"])
         self.assertFalse(self.root.exists())
+
+    def test_codex_fallback_warning_surfaces_as_system_message(self) -> None:
+        with mock.patch.object(output_cap, "rule_ids", return_value=([], "gitleaks not found")):
+            result = output_cap.codex_hook({"tool_response": "clean output"})
+        self.assertEqual(result, {"systemMessage": "Factory output guard warning: gitleaks not found"})
 
     def test_codex_clean_large_output_is_never_condensed(self) -> None:
         self.assertIsNone(output_cap.codex_hook({"tool_response": large_text()}))
