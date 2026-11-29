@@ -24,7 +24,7 @@ COMPONENT_NAMES = {
     "reasoning": "reasoning",
 }
 PAIR = re.compile(r"(\d[\d,]*)\s+(input|output|reasoning|cache[ -]read|cache[ -]write)(?![A-Za-z])", re.IGNORECASE)
-UNAVAILABLE = re.compile(r"^unavailable \([^)]+\)$")
+UNAVAILABLE = re.compile(r"^unavailable \([^)]+\)$", re.IGNORECASE)
 RECEIPT_LINES = {
     "model": re.compile(r"^- Worker model: `(.+)` \(variant `(.+)`\)$"),
     "fallback": re.compile(r"^- Fallback used: (yes|no)$"),
@@ -211,7 +211,7 @@ def row_for(repo, number, created_at, body, tags):
 
 
 def evidence_rows(repo, number, comments, tags):
-    evidence = [comment for comment in comments if comment["body"].lstrip().startswith(MARKER)]
+    evidence = [comment for comment in comments if (comment["body"] or "").lstrip().startswith(MARKER)]
     if not evidence:
         return []
     if len(evidence) > 1:
@@ -225,7 +225,7 @@ def evidence_rows(repo, number, comments, tags):
 def collect(source):
     tags = sorted(
         ((name, when) for name, when in source.tags() if name.startswith("v")),
-        key=lambda tag: tag[1],
+        key=lambda tag: (tag[1], tag[0]),
     )
     rows = []
     skipped = 0
@@ -251,6 +251,12 @@ class GhSource:
             raise Refused(f"gh api {' '.join(args)} failed: {detail}")
         return [line for line in result.stdout.splitlines() if line.strip()]
 
+    def _one(self, args):
+        lines = self._lines(args)
+        if not lines:
+            raise Refused(f"gh api {' '.join(args)} returned nothing")
+        return lines[0]
+
     def pull_requests(self):
         query = f'"factory-evidence" in:comments user:{self.owner}'
         lines = self._lines(
@@ -264,10 +270,16 @@ class GhSource:
                 "per_page=100",
                 "--paginate",
                 "--jq",
-                '.items[] | select(.pull_request) | {repo: (.repository_url | sub("https://api.github.com/repos/"; "")), number} | tojson',
+                '{incomplete: .incomplete_results, items: [.items[] | select(.pull_request) | {repo: (.repository_url | sub("https://api.github.com/repos/"; "")), number}]} | tojson',
             ]
         )
-        return [json.loads(line) for line in lines]
+        found = []
+        for line in lines:
+            page = json.loads(line)
+            if page["incomplete"] is True:
+                raise Refused("GitHub returned incomplete search results; narrow the search and rerun")
+            found.extend(page["items"])
+        return found
 
     def comments(self, repo, number):
         lines = self._lines(
@@ -288,7 +300,7 @@ class GhSource:
         for line in refs:
             ref = json.loads(line)
             if ref["type"] == "tag":
-                annotated = json.loads(self._lines([f"repos/{FACTORY}/git/tags/{ref['sha']}", "--jq", '{date: .tagger.date, type: .object.type, commit: .object.sha} | tojson'])[0])
+                annotated = json.loads(self._one([f"repos/{FACTORY}/git/tags/{ref['sha']}", "--jq", '{date: .tagger.date, type: .object.type, commit: .object.sha} | tojson']))
                 if annotated["type"] != "commit":
                     raise Refused(f"tag {ref['name']} points at a {annotated['type']}; expected a commit")
                 when = annotated["date"] or self._commit_date(annotated["commit"])
@@ -298,7 +310,7 @@ class GhSource:
         return tags
 
     def _commit_date(self, sha):
-        return self._lines([f"repos/{FACTORY}/git/commits/{sha}", "--jq", ".committer.date"])[0]
+        return self._one([f"repos/{FACTORY}/git/commits/{sha}", "--jq", ".committer.date"])
 
 
 class FixtureSource:

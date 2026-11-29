@@ -87,6 +87,10 @@ class TokenCostTests(unittest.TestCase):
         self.assertEqual(row["status"], "missing")
         self.assertTrue(all(value is None for value in row["usage"].values()))
 
+    def test_unavailable_is_missing_in_any_casing(self):
+        self.assertEqual(one_run("Unavailable (no usage reported)")["status"], "missing")
+        self.assertEqual(one_run("UNAVAILABLE (no usage reported)")["status"], "missing")
+
     def test_unavailable_without_parentheses_is_malformed(self):
         self.assertEqual(one_run("unavailable")["status"], "malformed")
 
@@ -147,6 +151,26 @@ class FactoryTagTests(unittest.TestCase):
     def test_non_v_tags_are_ignored(self):
         tags = [("v0.4.0", "2026-11-22T05:41:21Z"), ("nightly", "2026-11-24T00:00:00Z")]
         self.assertEqual(self.tag_for("2026-11-25T00:00:00Z", tags), "v0.4.0")
+
+
+class ResilienceTests(unittest.TestCase):
+    def test_null_comment_body_is_skipped_not_fatal(self):
+        source = MemorySource(
+            [{"repo": "ranokay/factory", "number": 6,
+              "comments": [{"created_at": "2026-11-23T10:00:00Z", "body": None}]}],
+            [],
+        )
+        rows, searched, skipped = ledger.collect(source)
+        self.assertEqual((rows, searched, skipped), ([], 1, 1))
+
+    def test_same_timestamp_tags_resolve_to_the_greater_name(self):
+        tags = [("v0.4.1", "2026-11-22T05:41:21Z"), ("v0.4.2", "2026-11-22T05:41:21Z")]
+        source = MemorySource(
+            [{"repo": "ranokay/factory", "number": 7,
+              "comments": [{"created_at": "2026-11-23T10:00:00Z", "body": receipt("1 input")}]}],
+            tags,
+        )
+        self.assertEqual(ledger.collect(source)[0][0]["tag"], "v0.4.2")
 
 
 class FixtureSetTests(unittest.TestCase):
