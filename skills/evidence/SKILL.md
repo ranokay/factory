@@ -62,9 +62,7 @@ The comment starts with `<!-- factory-evidence -->`. `attach` posts the new comm
 
 ## Read the Run cost ledger
 
-To judge a Factory change by its cost or its rounds, read the receipts back with `mise run run-cost-ledger -- rows` (one row per Run) or `mise run run-cost-ledger -- compare <left> <right>` (two `window:START..END` or `tag:NAME` selectors). The command is read-only: it reads the `factory-evidence` comments with `gh` and keeps no local file. Run `mise run run-cost-ledger -- --help` for the tag rule, the Token cost parsing and the statistics.
-
-A receipt whose Token cost is `unavailable (<reason>)` is missing usage and is excluded from cost statistics, never counted as zero. A receipt the command cannot parse is listed as malformed and excluded from statistics. Escaped bugs show as `pending #165` until #165 lands.
+To judge a Factory change by its cost or its attempts, read the receipts back with `mise run run-cost-ledger -- rows` (one row per Run) or `mise run run-cost-ledger -- compare <left> <right>` (two `window:START..END` or `tag:NAME` selectors). The command is read-only and keeps no local file. Its `--help` text is the authority for the tag rule, the Token cost parsing and the statistics.
 
 ## Merge cleanup
 

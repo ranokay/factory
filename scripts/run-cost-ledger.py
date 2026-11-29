@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Read-only Run cost ledger built from factory-evidence PR comments.
-
-The evidence comments stay the System of Record. This script reads them with
-gh, keeps nothing on disk, and prints rows and comparisons to stdout.
-"""
 
 import argparse
 import datetime as dt
@@ -12,6 +7,7 @@ import re
 import statistics
 import subprocess
 import sys
+from collections import namedtuple
 from pathlib import Path
 
 MARKER = "<!-- factory-evidence -->"
@@ -35,6 +31,8 @@ RECEIPT_LINES = {
     "attempts": re.compile(r"^- Attempts: (\d+)$"),
     "cost": re.compile(r"^- Token cost: (.+)$"),
 }
+NO_TAG = "none (before first tag)"
+Selector = namedtuple("Selector", "kind value text")
 
 HELP = """\
 Reads the factory-evidence comments on ranokay's PRs with gh and reports one row
@@ -44,21 +42,22 @@ Selectors (for rows --select and compare LEFT RIGHT):
   window:START..END   Runs whose evidence comment was created on those UTC dates
   tag:NAME            Runs whose Factory tag in use is NAME
 
-Factory tag in use: the newest ranokay/factory v* tag whose commit date is at or
-before the evidence comment's created_at. A comment before the first tag has
-none. Tags come from the tags API; the date is the tagged commit's committer date.
+Factory tag in use: the newest ranokay/factory tag named v* whose creation date is
+at or before the evidence comment's created_at. The creation date is the annotated
+tag's tagger date, or the tagged commit's committer date for a lightweight tag. A
+comment before the first such tag has none.
 
 Token cost: any "<number> <label>" pair with a known label (input, output,
 reasoning, cache read, cache write; commas allowed in numbers) is usage. A
-Token cost that starts with "unavailable" and matches "unavailable (<reason>)"
-is missing usage. Anything else is malformed.
+Token cost that matches "unavailable (<reason>)" is missing usage. Anything else
+is malformed.
 
 Statistics: median, range (min to max) and n. Each usage component is summarized
 over the Runs that report it; a component a Run does not report is not zero.
 The sum is input + cache read + cache write + output, and only Runs that report
-all four contribute to it. Rounds (Attempts) and fallback rate use every Run
-with a parseable receipt. Cost statistics exclude missing and malformed Runs.
-Malformed Runs are listed, never dropped.
+all four contribute to it. Attempts and fallback rate use every Run with a
+parseable receipt. Cost statistics exclude missing and malformed Runs. Malformed
+Runs are listed, not dropped.
 
 The search finds comments through the search index, so a comment posted seconds
 ago may be missing from the result. The output prints how many PRs were searched.
@@ -74,11 +73,6 @@ def parse_time(value):
 
 
 def parse_cost(text):
-    """Return (status, detail, components) for a Token cost value.
-
-    One tolerant rule covers every live format: each recognised
-    "<number> <label>" pair is one component. "unavailable (...)" is missing.
-    """
     text = text.strip()
     if text.lower().startswith("unavailable"):
         if UNAVAILABLE.match(text):
@@ -141,7 +135,7 @@ def parse_receipt(body):
 
 
 def factory_tag(created, tags):
-    tag = "none (before first tag)"
+    tag = NO_TAG
     for name, when in tags:
         if when <= created:
             tag = name
@@ -160,9 +154,8 @@ def row_for(repo, number, created_at, body, tags):
         "model": None,
         "variant": None,
         "fallback": None,
-        "rounds": None,
+        "attempts": None,
         "gates": None,
-        "escaped_bug": ESCAPED_BUG,
         "usage": {name: None for name in COMPONENTS},
     }
     try:
@@ -176,7 +169,7 @@ def row_for(repo, number, created_at, body, tags):
         model=receipt["model"],
         variant=receipt["variant"],
         fallback=receipt["fallback"],
-        rounds=receipt["attempts"],
+        attempts=receipt["attempts"],
         gates=receipt["gates"],
         reason=detail,
     )
@@ -185,7 +178,6 @@ def row_for(repo, number, created_at, body, tags):
 
 
 def evidence_rows(repo, number, comments, tags):
-    """Rows for one PR. Empty when the PR has no evidence comment."""
     evidence = [comment for comment in comments if comment["body"].lstrip().startswith(MARKER)]
     if not evidence:
         return []
@@ -197,7 +189,10 @@ def evidence_rows(repo, number, comments, tags):
 
 
 def collect(source):
-    tags = source.tags()
+    tags = sorted(
+        ((name, when) for name, when in source.tags() if name.startswith("v")),
+        key=lambda tag: tag[1],
+    )
     rows = []
     skipped = 0
     searched = source.pull_requests()
@@ -246,17 +241,26 @@ class GhSource:
         return [json.loads(line) for line in lines]
 
     def tags(self):
-        names = self._lines(["--paginate", f"repos/{FACTORY}/tags", "--jq", ".[].name"])
+        refs = self._lines(
+            [
+                "--paginate",
+                f"repos/{FACTORY}/git/refs/tags",
+                "--jq",
+                '.[] | {name: (.ref | sub("refs/tags/"; "")), type: .object.type, sha: .object.sha} | tojson',
+            ]
+        )
         tags = []
-        for name in names:
-            committed = self._lines([f"repos/{FACTORY}/commits/{name}", "--jq", ".commit.committer.date"])
-            tags.append((name, parse_time(committed[0])))
-        return sorted(tags, key=lambda tag: tag[1])
+        for line in refs:
+            ref = json.loads(line)
+            if ref["type"] == "tag":
+                when = self._lines([f"repos/{FACTORY}/git/tags/{ref['sha']}", "--jq", ".tagger.date"])[0]
+            else:
+                when = self._lines([f"repos/{FACTORY}/git/commits/{ref['sha']}", "--jq", ".committer.date"])[0]
+            tags.append((ref["name"], parse_time(when)))
+        return tags
 
 
 class FixtureSource:
-    """Reads the same shape from scripts/fixtures/run-cost-ledger/manifest.json."""
-
     def __init__(self, directory):
         self.directory = Path(directory)
         self.manifest = json.loads((self.directory / "manifest.json").read_text())
@@ -272,8 +276,7 @@ class FixtureSource:
         raise Refused(f"fixture has no PR {repo}#{number}")
 
     def tags(self):
-        tags = [(tag["name"], parse_time(tag["date"])) for tag in self.manifest["tags"]]
-        return sorted(tags, key=lambda tag: tag[1])
+        return [(tag["name"], parse_time(tag["date"])) for tag in self.manifest["tags"]]
 
 
 def parse_selector(text):
@@ -288,18 +291,17 @@ def parse_selector(text):
             raise Refused(f"window dates must be YYYY-MM-DD, got {text!r}")
         if start > end:
             raise Refused(f"window starts after it ends, got {text!r}")
-        return ("window", (start, end), text)
+        return Selector("window", (start, end), text)
     if kind == "tag" and value:
-        return ("tag", value, text)
+        return Selector("tag", value, text)
     raise Refused(f"selector must be window:START..END or tag:NAME, got {text!r}")
 
 
 def in_selection(row, selector):
-    kind, value, _ = selector
-    if kind == "window":
-        start, end = value
+    if selector.kind == "window":
+        start, end = selector.value
         return start <= row["created"].date() <= end
-    return row["tag"] == value
+    return row["tag"] == selector.value
 
 
 def num(value):
@@ -337,7 +339,7 @@ def cell(row, component):
 
 
 def rows_table(rows):
-    headers = ["Repository", "PR", "Factory tag", "Model", "Variant", "Fallback", "Rounds",
+    headers = ["Repository", "PR", "Factory tag", "Model", "Variant", "Fallback", "Attempts", "Gates",
                 "Input", "Cache read", "Cache write", "Output", "Reasoning", "Escaped bug", "Status"]
     body = []
     for row in rows:
@@ -348,7 +350,8 @@ def rows_table(rows):
             row["model"] or "-",
             row["variant"] or "-",
             row["fallback"] or "-",
-            row["rounds"] if row["rounds"] is not None else "-",
+            row["attempts"] if row["attempts"] is not None else "-",
+            row["gates"] if row["gates"] is not None else "-",
             cell(row, "input"),
             cell(row, "cache_read"),
             cell(row, "cache_write"),
@@ -371,21 +374,21 @@ def comparison(label, rows, selector):
     malformed = [row for row in selected if row["status"] == "malformed"]
     parsed = [row for row in selected if row["status"] != "malformed"]
     lines = [
-        f"{label}: {selector[2]}",
+        f"{label}: {selector.text}",
         f"  Runs: {len(selected)}; with usage {len(usage)}; missing usage {len(missing)}; malformed {len(malformed)}",
     ]
     for component in COMPONENTS:
         summary = summarize([row["usage"][component] for row in usage if row["usage"][component] is not None])
         lines.append(f"  {component} per Run: {describe(summary, 'no Run reports it')}")
-    total_runs = [row for row in usage if all(row["usage"][name] is not None for name in SUM_COMPONENTS)]
-    total = summarize([sum(row["usage"][name] for name in SUM_COMPONENTS) for row in total_runs])
+    complete = [row for row in usage if all(row["usage"][name] is not None for name in SUM_COMPONENTS)]
+    total = summarize([sum(row["usage"][name] for name in SUM_COMPONENTS) for row in complete])
     lines.append(
         "  sum of input, cache read, cache write and output per Run: "
         + describe(total, "no Run reports all four components")
     )
-    lines.append(f"  rounds per Run: {describe(summarize([row['rounds'] for row in parsed]), 'no Run reports rounds')}")
-    yes = sum(1 for row in parsed if row["fallback"] == "yes")
-    rate = f"{yes} of {len(parsed)} ({yes / len(parsed):.0%})" if parsed else "no Run"
+    lines.append(f"  attempts per Run: {describe(summarize([row['attempts'] for row in parsed]), 'no Run has a receipt')}")
+    fallback_count = sum(1 for row in parsed if row["fallback"] == "yes")
+    rate = f"{fallback_count} of {len(parsed)} ({fallback_count / len(parsed):.0%})" if parsed else "no Run"
     lines.append(f"  fallback rate: {rate}")
     if malformed:
         lines.append("  malformed Runs (excluded from statistics):")
@@ -397,15 +400,16 @@ def main(argv=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--owner", default=DEFAULT_OWNER, help="GitHub owner whose PRs are searched")
     common.add_argument("--fixtures", help=argparse.SUPPRESS)
+    raw = argparse.RawDescriptionHelpFormatter
     parser = argparse.ArgumentParser(
         description="Read-only Run cost ledger from factory-evidence comments.",
         epilog=HELP,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=raw,
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    rows_cmd = sub.add_parser("rows", parents=[common], help="one row per Run", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=HELP)
+    rows_cmd = sub.add_parser("rows", parents=[common], help="one row per Run", formatter_class=raw, epilog=HELP)
     rows_cmd.add_argument("--select", help="limit to window:START..END or tag:NAME")
-    compare_cmd = sub.add_parser("compare", parents=[common], help="compare two selections", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=HELP)
+    compare_cmd = sub.add_parser("compare", parents=[common], help="compare two selections", formatter_class=raw, epilog=HELP)
     compare_cmd.add_argument("left", help="window:START..END or tag:NAME")
     compare_cmd.add_argument("right", help="window:START..END or tag:NAME")
     args = parser.parse_args(argv)
