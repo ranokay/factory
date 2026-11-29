@@ -49,12 +49,12 @@ HOOK = f"""#!/bin/sh
 case "$1" in
 *[!0]*) ;;
 *)
-	if [ "$3" = 1 ]; then
-		if ! python3 "$HOME/.agents/scripts/skill_profiles.py" render-worktree "$(pwd -P)"; then
-			echo "factory: skill visibility was not rendered for $(pwd -P)" >&2
-		fi
-	fi
-	;;
+    if [ "$3" = 1 ]; then
+        if ! python3 "$HOME/.agents/scripts/skill_profiles.py" render-worktree "$(pwd -P)"; then
+            echo "factory: skill visibility was not rendered for $(pwd -P)" >&2
+        fi
+    fi
+    ;;
 esac
 exit 0
 """
