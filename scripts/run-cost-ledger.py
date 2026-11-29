@@ -61,9 +61,9 @@ is malformed.
 Statistics: median, range (min to max) and n. Each usage component is summarized
 over the Runs that report it; a component a Run does not report is not zero.
 The sum is input + cache read + cache write + output, and only Runs that report
-all four contribute to it. Attempts and fallback rate use every Run with a
-parseable receipt. Cost statistics exclude missing and malformed Runs. Malformed
-Runs are listed, not dropped.
+all four contribute to it. Attempts and fallback rate use every Run whose receipt
+is readable and whose Token cost is usage or missing. Cost statistics exclude
+missing and malformed Runs. Malformed Runs are listed, not dropped.
 
 The search finds comments through the search index, so a comment posted seconds
 ago may be missing from the result. The output prints how many PRs were searched.
@@ -104,7 +104,13 @@ def parse_cost(text):
 
 def parse_receipt(body):
     lines = body.splitlines()
-    starts = [index for index, line in enumerate(lines) if RECEIPT_HEADING.fullmatch(line)]
+    starts = []
+    fenced = False
+    for index, line in enumerate(lines):
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not fenced and RECEIPT_HEADING.fullmatch(line):
+            starts.append(index)
     if not starts:
         raise NoReceipt("no receipt")
     start = starts[0]
@@ -114,21 +120,24 @@ def parse_receipt(body):
     for line in lines[start + 1 :]:
         if line == "</details>":
             break
+        if not line.strip():
+            continue
+        if not line.startswith("- ") and not (in_gates and line.startswith("  - ")):
+            break
         if line == "- Gates run:":
             in_gates = True
             continue
         if in_gates and line.startswith("  - "):
             gates += 1
             continue
-        if line.startswith("- "):
-            in_gates = False
-            for key, pattern in RECEIPT_LINES.items():
-                match = pattern.match(line)
-                if match:
-                    if key in fields:
-                        raise Refused(f"receipt repeats {key}")
-                    fields[key] = match.groups()
-                    break
+        in_gates = False
+        for key, pattern in RECEIPT_LINES.items():
+            match = pattern.match(line)
+            if match:
+                if key in fields:
+                    raise Refused(f"receipt repeats {key}")
+                fields[key] = match.groups()
+                break
     for key in RECEIPT_LINES:
         if key not in fields:
             raise Refused(f"receipt has no {key} line")

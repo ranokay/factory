@@ -190,6 +190,35 @@ class FixtureSetTests(unittest.TestCase):
         rows, _, _ = ledger.collect(source)
         self.assertEqual((rows[0]["status"], rows[0]["reason"]), ("malformed", "receipt has no model line"))
 
+    def single_body_row(self, body):
+        source = MemorySource(
+            [{"repo": "ranokay/factory", "number": 49,
+              "comments": [{"created_at": "2026-11-23T10:00:00Z", "body": body}]}],
+            [],
+        )
+        return ledger.collect(source)[0][0]
+
+    def test_older_layout_scan_stops_at_the_first_non_field_line(self):
+        body = "\n".join([
+            "<!-- factory-evidence -->",
+            "**Run receipt**",
+            "- Worker model: `m` (variant `v`)",
+            "- Fallback used: no",
+            "- Attempts: 1",
+            "- Token cost: 1 input",
+            "- Gates run:",
+            "  - gate",
+            "",
+            "A later paragraph ends the receipt.",
+            "- Token cost: 999 input",
+        ])
+        row = self.single_body_row(body)
+        self.assertEqual((row["status"], row["usage"]["input"]), ("usage", 1))
+
+    def test_a_receipt_heading_inside_a_code_fence_is_not_a_receipt(self):
+        body = "<!-- factory-evidence -->\n```\n**Run receipt**\n```\nNo receipt here.\n"
+        self.assertEqual(self.single_body_row(body)["status"], "no receipt")
+
     def test_marker_comment_without_a_receipt_is_no_receipt_not_malformed(self):
         row = self.by_pr()[("ranokay/factory", 108)]
         self.assertEqual((row["status"], row["reason"]), ("no receipt", "no receipt"))
