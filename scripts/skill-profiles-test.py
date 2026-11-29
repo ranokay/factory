@@ -120,8 +120,6 @@ class PolicyTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
-        self.home = self.tmp / "home"
-        self.home.mkdir()
 
     def tearDown(self) -> None:
         subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
@@ -232,7 +230,7 @@ class RenderTests(unittest.TestCase):
 
 
 class BlockTests(unittest.TestCase):
-    def test_a_lone_managed_block_marker_is_an_error_and_nothing_is_written(self) -> None:
+    def test_a_lone_managed_block_marker_is_an_error(self) -> None:
         text = f"{sp.EXCLUDE_BEGIN}\n/.claude/settings.local.json\n"
         with self.assertRaisesRegex(sp.SkillProfileError, "missing"):
             sp.replace_block(text, sp.EXCLUDE_BEGIN, sp.EXCLUDE_END, ["x"])
