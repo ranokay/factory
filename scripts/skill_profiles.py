@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Profile-scoped skill visibility for Claude Code, Codex and OpenCode.
+"""Profile-scoped skill visibility for Claude Code and OpenCode.
 
 scripts/skill-profiles.toml maps model-invocable skills to the Profiles that
 serve them. A skill absent from it is global. For each checkout whose AGENTS.md
@@ -7,11 +7,12 @@ names Profiles, these project files hide the other skills from its sessions:
 
 - Claude Code: .claude/settings.local.json, skillOverrides "user-invocable-only"
   (code.claude.com/docs/en/skills, "Override skill visibility from settings").
-- Codex: .codex/config.toml, [[skills.config]] path + enabled = false
-  (openai/codex codex-rs/config/src/skills_config.rs; project layers load in
-  trusted projects).
 - OpenCode: .opencode/opencode.json, permission.skill "deny"
   (anomalyco/opencode docs, skills and config; a denied skill leaves the catalog).
+
+Codex is not rendered: codex-cli 0.172.0 ignores [[skills.config]] in a project
+layer (only user and session layers count), so a project file cannot hide skills.
+See docs/adr/0022-profile-scoped-skill-visibility.md.
 
 The files are excluded through <common git dir>/info/exclude, so no tracked file
 changes. A post-checkout hook renders a new worktree when git creates it.
@@ -31,9 +32,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_NAME = Path("scripts") / "skill-profiles.toml"
 CLAUDE_PATH = Path(".claude/settings.local.json")
-CODEX_PATH = Path(".codex/config.toml")
 OPENCODE_PATH = Path(".opencode/opencode.json")
-RENDERED = (CLAUDE_PATH, CODEX_PATH, OPENCODE_PATH)
+RENDERED = (CLAUDE_PATH, OPENCODE_PATH)
 CLAUDE_VALUE = "user-invocable-only"
 OPENCODE_VALUE = "deny"
 LEDGER_PATH = Path("factory") / "skill-profiles.json"
@@ -41,8 +41,6 @@ HOOK_MARKER = "# factory:skill-profiles post-checkout"
 NULL_SHA_RE = re.compile(r"^0+$")
 EXCLUDE_BEGIN = "# >>> factory skill-profiles >>>"
 EXCLUDE_END = "# <<< factory skill-profiles <<<"
-CODEX_BEGIN = "# >>> factory skill-profiles (generated; do not edit) >>>"
-CODEX_END = "# <<< factory skill-profiles (generated) <<<"
 PROFILES_LINE = re.compile(r"^Profiles:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 HOOK = f"""#!/bin/sh
 {HOOK_MARKER}
@@ -272,14 +270,6 @@ def load_json(path: Path, text: str | None) -> dict:
     return doc
 
 
-def codex_block(hidden: list[str], home: Path) -> list[str]:
-    block = [CODEX_BEGIN]
-    for name in hidden:
-        path = home / ".agents" / "skills" / name / "SKILL.md"
-        block.extend(["[[skills.config]]", f"path = {json.dumps(str(path))}", "enabled = false", ""])
-    return block + [CODEX_END]
-
-
 def read_ledger(path: Path) -> dict[str, list[str]]:
     if not path.is_file():
         return {"claude": [], "opencode": []}
@@ -331,16 +321,6 @@ def plan_checkout(checkout: Path, home: Path, root: Path) -> tuple[list[Change],
     opencode_next = json_text(opencode_doc)
     if opencode_next != opencode_current and not is_tracked(checkout, OPENCODE_PATH):
         changes.append(Change(checkout / OPENCODE_PATH, opencode_next))
-
-    codex_current = project_file(CODEX_PATH)
-    codex_next = replace_block(codex_current or "", CODEX_BEGIN, CODEX_END, codex_block(hidden, home) if hidden else [])
-    if codex_next:
-        try:
-            tomllib.loads(codex_next)
-        except tomllib.TOMLDecodeError as error:
-            raise SkillProfileError(f"{CODEX_PATH} would not parse: {error}") from error
-    if (codex_next or None) != codex_current and not is_tracked(checkout, CODEX_PATH):
-        changes.append(Change(checkout / CODEX_PATH, codex_next or None))
 
     exclude = common / "info" / "exclude"
     exclude_current = read_text(exclude) or ""

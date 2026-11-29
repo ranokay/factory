@@ -61,7 +61,7 @@ def render(repo: Path, home: Path) -> list[str]:
     return errors
 
 
-def visible_in(repo: Path, skill: str, harness_files: tuple[Path, ...] = sp.RENDERED) -> bool:
+def visible_in(repo: Path, skill: str) -> bool:
     """A skill is hidden when a rendered file names it."""
     hidden = False
     claude = repo / sp.CLAUDE_PATH
@@ -70,9 +70,6 @@ def visible_in(repo: Path, skill: str, harness_files: tuple[Path, ...] = sp.REND
     opencode = repo / sp.OPENCODE_PATH
     if opencode.is_file():
         hidden |= skill in json.loads(opencode.read_text(encoding="utf-8")).get("permission", {}).get("skill", {})
-    codex = repo / sp.CODEX_PATH
-    if codex.is_file():
-        hidden |= f"/{skill}/SKILL.md" in codex.read_text(encoding="utf-8")
     return not hidden
 
 
@@ -138,10 +135,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(claude["skillOverrides"]["animate"], "user-invocable-only")
         opencode = json.loads((repo / sp.OPENCODE_PATH).read_text(encoding="utf-8"))
         self.assertEqual(opencode["permission"]["skill"]["animate"], "deny")
-        codex = tomllib.loads((repo / sp.CODEX_PATH).read_text(encoding="utf-8"))
-        paths = [entry["path"] for entry in codex["skills"]["config"]]
-        self.assertIn(str(self.home / ".agents" / "skills" / "animate" / "SKILL.md"), paths)
-        self.assertTrue(all(entry["enabled"] is False for entry in codex["skills"]["config"]))
+        self.assertFalse((repo / ".codex").exists())
 
     def test_web_repo_lists_animation_skills_and_global_skills_in_both(self) -> None:
         repo = make_repo(self.tmp, "web-fixture", "universal web")
@@ -177,8 +171,6 @@ class RenderTests(unittest.TestCase):
         (repo / sp.CLAUDE_PATH).write_text(json.dumps({"model": "mine", "skillOverrides": {"tdd": "off"}}), encoding="utf-8")
         (repo / ".opencode").mkdir()
         (repo / sp.OPENCODE_PATH).write_text(json.dumps({"theme": "dark", "permission": {"bash": "ask"}}), encoding="utf-8")
-        (repo / ".codex").mkdir()
-        (repo / sp.CODEX_PATH).write_text('model = "mine"\n\n[profiles.fast]\nmodel_reasoning_effort = "low"\n', encoding="utf-8")
         self.assertEqual(render(repo, self.home), [])
         claude = json.loads((repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"))
         self.assertEqual(claude["model"], "mine")
@@ -187,9 +179,6 @@ class RenderTests(unittest.TestCase):
         opencode = json.loads((repo / sp.OPENCODE_PATH).read_text(encoding="utf-8"))
         self.assertEqual(opencode["theme"], "dark")
         self.assertEqual(opencode["permission"]["bash"], "ask")
-        codex = tomllib.loads((repo / sp.CODEX_PATH).read_text(encoding="utf-8"))
-        self.assertEqual(codex["model"], "mine")
-        self.assertEqual(codex["profiles"]["fast"]["model_reasoning_effort"], "low")
 
     def test_a_user_value_for_a_factory_skill_is_a_conflict_and_is_kept(self) -> None:
         repo = make_repo(self.tmp, "conflict", "universal")
@@ -225,11 +214,6 @@ class RenderTests(unittest.TestCase):
         self.assertEqual((repo / sp.CLAUDE_PATH).read_text(encoding="utf-8"), "{}\n")
 
     def test_invalid_existing_files_are_errors_and_are_not_overwritten(self) -> None:
-        codex_repo = make_repo(self.tmp, "invalid-toml", "universal")
-        (codex_repo / ".codex").mkdir()
-        (codex_repo / sp.CODEX_PATH).write_text("model = [\n", encoding="utf-8")
-        self.assertTrue(any("would not parse" in error for error in render(codex_repo, self.home)))
-        self.assertEqual((codex_repo / sp.CODEX_PATH).read_text(encoding="utf-8"), "model = [\n")
         json_repo = make_repo(self.tmp, "invalid-json", "universal")
         (json_repo / ".claude").mkdir()
         (json_repo / sp.CLAUDE_PATH).write_text("{not json", encoding="utf-8")

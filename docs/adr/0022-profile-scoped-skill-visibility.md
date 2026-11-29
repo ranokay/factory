@@ -4,17 +4,22 @@ Every session lists all 43 model-invocable skills, so a universal repository car
 
 Applicability lives in one Factory-owned manifest, `scripts/skill-profiles.toml`. It maps a model-invocable skill to the Profiles that serve it; a skill absent from it is global. `skills/`, `skills.lock` and `scripts/skills-sync.py` are unchanged, so vendored bytes and their drift check stay as they were. `disable-model-invocation` skills need no entry: no harness lists them, and they stay invocable everywhere.
 
-Global harness config cannot express per-repository visibility, because a session's directory is not known to the harness at load time. So `mise run bootstrap` renders each Factory project's visibility into that checkout's own project files, which the harness reads from the working directory. A checkout is a Factory project when its `AGENTS.md` has a `Profiles:` line. Bootstrap finds the canonical clones with `canonical-clones.py`'s inventory and renders every `git worktree` of each, so T3 worktrees are covered. A `post-checkout` hook renders a worktree when `git worktree add` creates it. The files are excluded through the common git dir's `info/exclude`, so no tracked file changes.
+Global harness config cannot express per-repository visibility, because a harness does not know a session's repository when it loads its global config. So `mise run bootstrap` renders each Factory project's visibility into that checkout's own project files, which the harness reads from the working directory. A checkout is a Factory project when its `AGENTS.md` has a `Profiles:` line. Bootstrap finds the canonical clones with `canonical-clones.py`'s inventory and renders every `git worktree` of each, so T3 worktrees are covered. A `post-checkout` hook renders a worktree when `git worktree add` creates it. The files are excluded through the common git dir's `info/exclude`, so no tracked file changes.
 
-The per-harness mechanisms, each from the harness's own documentation:
+The per-harness mechanisms, each from the harness's own documentation and checked at runtime:
 
-- **Claude Code**: `.claude/settings.local.json`, `skillOverrides` with `"user-invocable-only"`. A skill so set is hidden from Claude's listing and stays available to the user as `/name`. Source: code.claude.com/docs/en/skills ("Override skill visibility from settings") and settings-reference (`skillOverrides`). `Skill(name)` deny rules were rejected: the docs describe blocking invocation, not shrinking the listing.
-- **Codex**: `.codex/config.toml`, `[[skills.config]]` with `path` to the skill's `SKILL.md` and `enabled = false`. Source: openai/codex `codex-rs/config/src/skills_config.rs`. Project config layers apply in trusted projects.
-- **OpenCode**: `.opencode/opencode.json`, `permission.skill` set to `"deny"`. A denied skill is absent from the catalog. Source: anomalyco/opencode docs on skills and project config locations (`<project>/.opencode/opencode.json(c)`).
+- **Claude Code**: `.claude/settings.local.json`, `skillOverrides` with `"user-invocable-only"`. A skill so set is hidden from Claude's listing and stays available to the user as `/name`. Source: code.claude.com/docs/en/skills ("Override skill visibility from settings") and settings-reference (`skillOverrides`). `Skill(name)` deny rules were not used: the docs describe blocking invocation, not shrinking the listing.
+- **OpenCode**: `.opencode/opencode.json`, `permission.skill` set to `"deny"`. A denied skill is absent from the catalog, per the OpenCode skills docs; project config locations are `<project>/.opencode/opencode.json(c)`. Runtime: the merged config (`opencode debug config`) shows the project's skill denies. The live catalog could not be checked (see Open questions).
+- **Codex**: not rendered. The documented `[[skills.config]]` entry works in the user layer, and it cannot be scoped to a repository. A project `.codex/config.toml` entry is ignored by codex-cli 0.172.0: `codex debug prompt-input` still lists all 83 skills in a trusted project that carries it, and the same entry in the user `config.toml` drops `animate` to 81. Open question.
 
 Bootstrap owns only the keys it wrote. Each checkout's `<git dir>/factory/skill-profiles.json` records them, so a re-render removes them and nothing else. A user value for a Factory skill is a conflict: it is kept and reported. A file that does not parse, or a rendered path that git tracks, is refused and left alone.
 
 The post-checkout hook never blocks a checkout. A render failure is a warning on stderr, and the hook exits 0. A foreign `post-checkout` hook is never overwritten; bootstrap reports it. The hook goes into `core.hooksPath` when that is set. It calls the Factory through `$HOME/.agents`, so it keeps working when the Factory checkout moves.
+
+## Open questions
+
+- **Codex**: no per-repository skill filter exists in codex-cli 0.172.0. Options: accept Codex as unfiltered; or file upstream for project-layer `skills.config`.
+- **OpenCode live check**: the Go quota is exhausted and the fallback provider needs paid credits, so no session could list the catalog. The config load is verified; the catalog exclusion is documented, not observed.
 
 ## Considered Options
 
