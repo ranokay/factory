@@ -655,12 +655,16 @@ assert "projects" not in user and "cua-driver" not in user.get("mcpServers",{}),
 	expect_contains "$output" "projects must be an object"
 	expect_not_contains "$output" "Traceback"
 	printf '{"projects":{"%s":"x"}}\n' "$project" >"$home/.claude.json"
+	cp "$home/.claude.json" "$case_dir/malformed-claude.json"
 	rm -f "$project/.mcp.json" "$project/opencode.json" "$project/.codex/config.toml" "$project/.claude/settings.local.json"
 	run_project
 	[ "$code" -ne 0 ] || fail "a malformed project entry passed the trust check"
 	expect_contains "$output" "projects entry for $project must be an object"
 	expect_not_contains "$output" "Traceback"
-	[ ! -e "$project/.mcp.json" ] || fail "a failed render wrote project configs before the trust read"
+	for rel in .mcp.json opencode.json .codex/config.toml .claude/settings.local.json; do
+		[ ! -e "$project/$rel" ] || fail "a failed render wrote $rel before the trust read"
+	done
+	cmp -s "$home/.claude.json" "$case_dir/malformed-claude.json" || fail "a failed render changed the user Claude config"
 	printf 'ok: an apple project gets cua-driver in every native config, approved and excluded; trust is reported, never written\n'
 }
 
@@ -868,8 +872,15 @@ assert command.endswith("/.local/bin/cua-driver"), command
 assert json.load(open(root+"/.claude/settings.local.json"))["enabledMcpjsonServers"]==["cua-driver"]
 ' "$project"
 	[ "$code" -eq 0 ] || fail "$output"
-	run_python -c 'import sys,tomllib; run=tomllib.load(open(sys.argv[1]+"/profiles/universal/tasks.toml","rb"))["mcp:project"]["run"]; assert "python3" not in run and "mise -C" in run, run' "$root"
-	[ "$code" -eq 0 ] || fail "the mcp:project task probes a bare python3 or lacks the mise resolution: $output"
+	fake_bin=$case_dir/fake-python-bin
+	mkdir -p "$fake_bin"
+	printf '#!/bin/sh\nprintf ran >>"%s/bare-python3-ran"\nexit 99\n' "$case_dir" >"$fake_bin/python3"
+	chmod +x "$fake_bin/python3"
+	rm -f "$project/.mcp.json" "$project/opencode.json" "$project/.codex/config.toml" "$project/.claude/settings.local.json"
+	run_command sh -c "cd \"$project\" && PATH=\"$fake_bin:\$PATH\" MISE_TRUSTED_CONFIG_PATHS=\"$project\" FACTORY_CHECKOUT=\"$root\" mise run mcp:project"
+	[ "$code" -eq 0 ] || fail "the mcp:project task failed with a bare python3 first on PATH: $output"
+	[ ! -e "$case_dir/bare-python3-ran" ] || fail "the mcp:project task probed a bare python3"
+	[ -f "$project/.mcp.json" ] || fail "the task did not render with a bare python3 first on PATH"
 	printf 'ok: mise run mcp:project resolves the Factory Python and renders the project configs\n'
 }
 

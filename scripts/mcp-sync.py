@@ -591,7 +591,7 @@ def render_project(home: Path, registry: Registry, start: Path, check: bool) -> 
     for name, spec in registry.scoped_servers().items():
         for target in spec["targets"]:
             scoped_names[target].add(name)
-    claude_trust = claude_trusted(home, root.resolve()) if wanted["claude-code"] else True
+    project_trusted = claude_trusted(home, root.resolve()) if wanted["claude-code"] else True
     for target in ("claude-code", "opencode"):
         mutate = partial(project_json, key=JSON_KEYS[target], target=target, wanted=wanted[target], scoped_names=scoped_names[target], home=home)
         render_json(root / PROJECT_FILES[target], JSON_KEYS[target], mutate, check, changed)
@@ -603,7 +603,7 @@ def render_project(home: Path, registry: Registry, start: Path, check: bool) -> 
     rels = []
     if wanted["claude-code"]:
         rels += [PROJECT_FILES["claude-code"], CLAUDE_SETTINGS]
-        if not claude_trust:
+        if not project_trusted:
             notes.append(
                 f"note: Claude Code starts the Project MCP servers in {root} only after that repository is trusted; "
                 "open it in Claude Code and accept the trust prompt"
