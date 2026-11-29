@@ -238,8 +238,8 @@ command = "keep"
 import json,sys,tomllib
 home=sys.argv[1]
 for servers in (json.load(open(home+"/.claude.json"))["mcpServers"], json.load(open(home+"/.config/opencode/opencode.json"))["mcp"], tomllib.load(open(home+"/.codex/config.toml","rb"))["mcp_servers"]):
-    assert not {"caveman","cua","rea"} & set(servers), servers
-    assert "keep" in servers, servers
+	assert not {"caveman","cua","rea"} & set(servers), servers
+	assert "keep" in servers, servers
 ' "$home"
 	run_sync --check
 	[ "$code" -eq 0 ] || fail "the check reported drift after removing a retired server: $output"
@@ -740,7 +740,7 @@ case_project_no_profiles() {
 	run_project
 	[ "$code" -ne 0 ] || fail "a project with no Profiles line rendered"
 	expect_contains "$output" "found 0"
-	printf '```md\nProfiles: apple\n```\n' >"$project/AGENTS.md"
+	printf '%s\n' "\`\`\`md" "Profiles: apple" "\`\`\`" >"$project/AGENTS.md"
 	run_project
 	[ "$code" -ne 0 ] || fail "a fenced example counted as the Profiles line"
 	expect_contains "$output" "found 0"
@@ -793,7 +793,7 @@ case_project_secret() {
 	assert_py "a project secret header is not its harness env syntax" '
 import json,sys,tomllib
 root=sys.argv[1]
-assert json.load(open(root+"/.mcp.json"))["mcpServers"]["apple-api"]["headers"]["Authorization"]=="Bearer ${APPLE_API_TOKEN}"
+assert json.load(open(root+"/.mcp.json"))["mcpServers"]["apple-api"]["headers"]["Authorization"]=="Bearer "+chr(36)+"{APPLE_API_TOKEN}"
 assert json.load(open(root+"/opencode.json"))["mcp"]["apple-api"]["headers"]["Authorization"]=="Bearer {env:APPLE_API_TOKEN}"
 assert tomllib.load(open(root+"/.codex/config.toml","rb"))["mcp_servers"]["apple-api"]["bearer_token_env_var"]=="APPLE_API_TOKEN"
 ' "$project"

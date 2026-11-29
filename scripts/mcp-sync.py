@@ -19,7 +19,7 @@ Usage: mcp-sync [--check] [--env [--check]] [--home PATH] [--registry PATH]
   --env            read each secret from 1Password and set it in launchd
   --env --check    report which secret env vars launchd is missing
   --project PATH   render the project MCP configs for the repository at or
-                   above PATH, from the Profiles on its Profiles: line
+                    above PATH, from the Profiles on its Profiles: line
 """
 
 from __future__ import annotations
