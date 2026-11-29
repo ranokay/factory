@@ -24,7 +24,7 @@ import argparse
 import json
 import re
 import shlex
-import subprocess
+import subprocess  # nosec B404 -- git runs from an argument list, never a shell
 import sys
 import tomllib
 from dataclasses import dataclass
@@ -184,11 +184,11 @@ def listing_bytes(skills: dict[str, str], hidden: frozenset[str] | set[str] = fr
 
 
 def run_git(git_bin: str, checkout: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([git_bin, "-C", str(checkout), *args], capture_output=True, text=True)
+    return subprocess.run([git_bin, "-C", str(checkout), *args], capture_output=True, text=True)  # nosec B603  # noqa: S603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list, no shell; git is the absolute path bootstrap resolved
 
 
 def git(git_bin: str, checkout: Path, *args: str) -> str:
-    result = subprocess.run([git_bin, "-C", str(checkout), *args], check=True, capture_output=True, text=True)
+    result = subprocess.run([git_bin, "-C", str(checkout), *args], check=True, capture_output=True, text=True)  # nosec B603  # noqa: S603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list, no shell; git is the absolute path bootstrap resolved
     return result.stdout.strip()
 
 

@@ -1362,7 +1362,7 @@ def skill_profile_checkouts(home: Path, git_bin: str) -> tuple[list[Path], list[
             continue
         if entry["selected"] is None:
             continue
-        proc = subprocess.run(
+        proc = subprocess.run(  # nosec B603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list, no shell; git_bin is the absolute git bootstrap resolved
             [git_bin, "-C", entry["selected"], "worktree", "list", "--porcelain", "-z"],
             capture_output=True,
             text=True,

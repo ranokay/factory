@@ -11,7 +11,7 @@ import json
 import os
 import shlex
 import shutil
-import subprocess
+import subprocess  # nosec B404 -- git and the hook shell run from argument lists, never a shell
 import sys
 import tempfile
 import unittest
@@ -38,7 +38,7 @@ GIT_ENV = {
 
 def git(path: Path, *args: str, env: dict | None = None) -> str:
     merged = {**os.environ, **GIT_ENV, **(env or {})}
-    return subprocess.run(
+    return subprocess.run(  # nosec B603  # noqa: S603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list, no shell; GIT_BIN is the absolute git resolved before the tests
         [GIT_BIN, "-C", str(path), *args], check=True, capture_output=True, text=True, env=merged
     ).stdout.strip()
 
@@ -283,7 +283,7 @@ class HookTests(unittest.TestCase):
 
     def run_hook(self, cwd: Path, *args: str, home: Path | None = None) -> subprocess.CompletedProcess:
         env = {**os.environ, "HOME": str(home or self.home)}
-        return subprocess.run(["/bin/sh", "-c", sp.hook_text(TOOLS), "hook", *args], cwd=cwd, env=env, capture_output=True, text=True)
+        return subprocess.run(["/bin/sh", "-c", sp.hook_text(TOOLS), "hook", *args], cwd=cwd, env=env, capture_output=True, text=True)  # nosec B603  # noqa: S603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list, no shell; /bin/sh runs the generated hook text under test
 
     def test_hook_renders_on_creation_only_and_never_fails(self) -> None:
         repo = make_repo(self.tmp, "hook-run", "universal")
@@ -312,7 +312,7 @@ class HookTests(unittest.TestCase):
         self.assertNotRegex(installed, r"(^|\s)python3\s")
         worktree = self.tmp / "worktree-new"
         minimal = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", **GIT_ENV}
-        subprocess.run(
+        subprocess.run(  # nosec B603  # noqa: S603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list, no shell; GIT_BIN is the absolute git resolved before the tests
             [GIT_BIN, "-C", str(repo), "worktree", "add", "-q", str(worktree), "-b", "feature"],
             check=True,
             capture_output=True,
