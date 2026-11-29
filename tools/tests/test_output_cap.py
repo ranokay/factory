@@ -18,7 +18,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 
-import output_cap  # noqa: E402
+import output_cap  # noqa: E402 -- the tests import the module beside them, not as a package
 
 CAP = output_cap.CAP_CHARS
 
@@ -210,6 +210,17 @@ class OutputCapTests(unittest.TestCase):
 
     def test_codex_clean_large_output_is_never_condensed(self) -> None:
         self.assertIsNone(output_cap.codex_hook({"tool_response": large_text()}))
+
+    def test_opencode_without_a_call_id_fails_loudly_and_writes_nothing(self) -> None:
+        with self.assertRaises(ValueError):
+            output_cap.opencode_hook({"sessionID": "s", "output": large_text()}, self.root)
+        self.assertFalse(self.root.exists())
+
+    def test_claude_payload_without_a_session_fails_loudly(self) -> None:
+        payload = self.read_payload(large_text())
+        del payload["session_id"]
+        with self.assertRaises(ValueError):
+            output_cap.claude_hook(payload, self.root)
 
     def test_codex_missing_tool_response_fails_loudly(self) -> None:
         with self.assertRaises(ValueError):

@@ -7,7 +7,6 @@ import { FactoryOutputCapPlugin } from "./output-cap.ts"
 
 type Reply = { output: string; warning?: string }
 
-// A stub `run` records what the plugin sent and replies with a canned JSON object.
 function withRunner(reply: Reply | "fail", run: (home: string) => Promise<void>): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), "factory-output-cap-"))
   const previousHome = process.env.HOME

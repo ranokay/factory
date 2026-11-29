@@ -17,7 +17,6 @@ function runCap(input: ToolInput, output: string): Promise<CapResult> {
     const child = spawn(runner, ["output_cap", "opencode"], { detached: true, stdio: ["pipe", "pipe", "ignore"] })
     let stdout = ""
     let settled = false
-    // The runner may exit while a descendant still holds stdout, so kill the whole group.
     const killGroup = () => {
       try {
         if (child.pid) process.kill(-child.pid, "SIGKILL")
@@ -71,12 +70,29 @@ function runCap(input: ToolInput, output: string): Promise<CapResult> {
   })
 }
 
+async function capOutput(input: ToolInput, output: { output: string }): Promise<void> {
+  const result = await runCap(input, output.output)
+  output.output = result.output
+  if (result.warning) console.warn(result.warning)
+}
+
+function afterEvent(event: unknown): ToolInput & { output: string } {
+  const value = event as Partial<ToolInput & { output: unknown }>
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    typeof value.tool !== "string" ||
+    typeof value.sessionID !== "string" ||
+    typeof value.callID !== "string" ||
+    typeof value.output !== "string"
+  ) {
+    throw failedClosed()
+  }
+  return { tool: value.tool, sessionID: value.sessionID, callID: value.callID, output: value.output }
+}
+
 export const FactoryOutputCapPlugin = async () => ({
-  "tool.execute.after": async (input: ToolInput, output: ToolOutput) => {
-    const result = await runCap(input, output.output)
-    output.output = result.output
-    if (result.warning) console.warn(result.warning)
-  },
+  "tool.execute.after": (input: ToolInput, output: ToolOutput) => capOutput(input, output),
 })
 
 const plugin = {
@@ -85,10 +101,10 @@ const plugin = {
   setup: async (context: { tool?: { hook: (name: string, callback: (event: unknown) => Promise<void>) => Promise<unknown> } }) => {
     if (!context.tool?.hook) throw failedClosed()
     await context.tool.hook("execute.after", async (event) => {
-      const { tool, sessionID, callID, output } = event as { tool: string; sessionID: string; callID: string; output: string }
-      const result = await runCap({ tool, sessionID, callID }, output)
-      ;(event as { output: string }).output = result.output
-      if (result.warning) console.warn(result.warning)
+      const parsed = afterEvent(event)
+      const output = { output: parsed.output }
+      await capOutput(parsed, output)
+      ;(event as { output: string }).output = output.output
     })
   },
 }

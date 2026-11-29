@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Cap oversized tool output for the agent harnesses, and scan Codex and OpenCode output for secrets.
-
-Usage: output_cap.py {claude|codex|opencode} < hook-payload.json
-
-Claude Code (PostToolUse) replaces an oversized Read, Bash or MCP result with `updatedToolOutput`.
-OpenCode (tool.execute.after) replaces `output.output`. Codex (PostToolUse) can only block with a reason,
-so its mode scans for secrets and never condenses output.
-"""
-
 from __future__ import annotations
 
 import json
@@ -94,8 +85,14 @@ def cap_text(text: str, root: Path, session: str, label: str) -> str | None:
     return condense(text, save_full_output(root, session, label, text))
 
 
+def required_string(payload: dict[str, Any], key: str) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"hook input has no {key}")
+    return value
+
+
 def persisted_stdout(response: dict[str, Any], claude_root: Path) -> tuple[str, Path] | None:
-    # Claude Code writes an oversized Bash stdout to a file and returns only a preview; the file holds the full output.
     value = response.get("persistedOutputPath")
     if not isinstance(value, str) or not value:
         return None
@@ -107,8 +104,8 @@ def persisted_stdout(response: dict[str, Any], claude_root: Path) -> tuple[str, 
 
 def claude_response(payload: dict[str, Any], root: Path, claude_root: Path = CLAUDE_ROOT) -> dict[str, Any] | None:
     response = payload.get("tool_response")
-    session = str(payload.get("session_id", ""))
-    label = str(payload.get("tool_use_id", "tool"))
+    session = required_string(payload, "session_id")
+    label = required_string(payload, "tool_use_id")
     if isinstance(response, dict) and isinstance(response.get("file"), dict):
         content = response["file"].get("content")
         if response.get("type") != "text" or not isinstance(content, str):
@@ -161,12 +158,14 @@ def opencode_hook(payload: dict[str, Any], root: Path) -> dict[str, Any]:
     text = payload.get("output")
     if not isinstance(text, str):
         raise ValueError("OpenCode hook input has no string output")
+    session = required_string(payload, "sessionID")
+    call = required_string(payload, "callID")
     findings, warning = rule_ids(text)
     result: dict[str, Any] = {}
     if findings:
         result["output"] = "Factory output guard: " + ", ".join(findings)
     else:
-        capped = cap_text(text, root, str(payload.get("sessionID", "")), str(payload.get("callID", "tool")))
+        capped = cap_text(text, root, session, call)
         result["output"] = text if capped is None else capped
     if warning:
         result["warning"] = f"Factory output guard warning: {warning}"
@@ -178,10 +177,12 @@ def codex_hook(payload: dict[str, Any]) -> dict[str, Any] | None:
     if response is None:
         raise ValueError("Codex hook input has no tool_response")
     text = response if isinstance(response, str) else json.dumps(response, ensure_ascii=False)
-    findings, _warning = rule_ids(text)
-    if not findings:
-        return None
-    return {"decision": "block", "reason": "Factory output guard: " + ", ".join(findings)}
+    findings, warning = rule_ids(text)
+    if findings:
+        return {"decision": "block", "reason": "Factory output guard: " + ", ".join(findings)}
+    if warning:
+        return {"systemMessage": f"Factory output guard warning: {warning}"}
+    return None
 
 
 def main(argv: list[str], stdin: Any = sys.stdin, stdout: Any = sys.stdout, root: Path = OUTPUT_ROOT) -> int:

@@ -469,9 +469,7 @@ class HookSpec:
     on_failure: str | None
 
 
-# Claude Code's PostToolUse replaces oversized output; a failed hook blocks rather than passing raw output.
 OUTPUT_CLAUDE_HOOKS = (HookSpec("PostToolUse", "output_cap", "claude", "*", OUTPUT_CAP_TIMEOUT, "block"),)
-# Codex's PostToolUse can only block with a reason, so it scans for secrets and never condenses output.
 OUTPUT_CODEX_HOOKS = (HookSpec("PostToolUse", "output_cap", "codex", "*", OUTPUT_CAP_TIMEOUT, None),)
 
 
