@@ -219,7 +219,7 @@ def evidence_rows(repo, number, comments, tags):
         row["status"] = "malformed"
         row["reason"] = f"{len(evidence)} evidence comments; expected one"
         return [row]
-    return [row_for(repo, number, evidence[0]["created_at"], evidence[0]["body"], tags)]
+    return [row_for(repo, number, evidence[0]["created_at"], evidence[0]["body"] or "", tags)]
 
 
 def collect(source):
