@@ -1345,7 +1345,7 @@ def output_guard_errors(home: Path) -> list[str]:
     return errors
 
 
-def skill_profile_checkouts(home: Path) -> tuple[list[Path], list[str]]:
+def skill_profile_checkouts(home: Path, git_bin: str) -> tuple[list[Path], list[str]]:
     spec = importlib.util.spec_from_file_location("canonical_clones", ROOT / "scripts" / "canonical-clones.py")
     if spec is None or spec.loader is None:
         return [], ["cannot load scripts/canonical-clones.py"]
@@ -1363,7 +1363,7 @@ def skill_profile_checkouts(home: Path) -> tuple[list[Path], list[str]]:
         if entry["selected"] is None:
             continue
         proc = subprocess.run(
-            ["git", "-C", entry["selected"], "worktree", "list", "--porcelain", "-z"],
+            [git_bin, "-C", entry["selected"], "worktree", "list", "--porcelain", "-z"],
             capture_output=True,
             text=True,
         )
@@ -1388,7 +1388,7 @@ def skill_profile_errors(home: Path, *, apply: bool) -> list[str]:
     git_bin = shutil.which("git")
     if git_bin is None:
         return ["skill profiles: git is not on PATH, so the hook cannot be given an absolute git"]
-    checkouts, errors = skill_profile_checkouts(home)
+    checkouts, errors = skill_profile_checkouts(home, git_bin)
     changes, plan_errors = skill_profiles.plan_all(
         checkouts, git_bin, tools=skill_profiles.HookTools(interpreter=sys.executable, git=git_bin)
     )
