@@ -7,11 +7,15 @@ Discovery paths come from the harness documentation:
   plus the deprecated $CODEX_HOME/skills root; .system is Codex-managed.
 - OpenCode: ~/.config/opencode/AGENTS.md and the skills roots
   ~/.config/opencode/skills, ~/.claude/skills and ~/.agents/skills.
+- Per-checkout Profile skill visibility: Claude Code and OpenCode project files,
+  rendered by bootstrap and by its post-checkout hook; Codex is not filtered yet
+  (#309). See docs/adr/0022-profile-scoped-skill-visibility.md.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import plistlib
@@ -27,6 +31,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+import skill_profiles
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL_SKILLS_FILE = ROOT / "scripts" / "tool-skills.txt"
@@ -1342,6 +1348,66 @@ def output_guard_errors(home: Path) -> list[str]:
     return errors
 
 
+def skill_profile_checkouts(home: Path, git_bin: str) -> tuple[list[Path], list[str]]:
+    spec = importlib.util.spec_from_file_location("canonical_clones", ROOT / "scripts" / "canonical-clones.py")
+    if spec is None or spec.loader is None:
+        return [], ["cannot load scripts/canonical-clones.py"]
+    developer = home / "Developer"
+    try:
+        canonical = importlib.util.module_from_spec(spec)
+        sys.modules["canonical_clones"] = canonical
+        spec.loader.exec_module(canonical)
+        result = canonical.inventory([home / "Downloads" / "workspaces", developer], developer)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        return [], [f"cannot inventory canonical clones: {error}"]
+    checkouts: list[Path] = []
+    errors: list[str] = []
+    for entry in result["repositories"]:
+        if entry["refusal"]:
+            errors.append(f"{entry['canonical']}: {entry['refusal']}")
+            continue
+        if entry["selected"] is None:
+            continue
+        proc = subprocess.run(  # nosec B603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use -- argv list, no shell; git_bin is the absolute git bootstrap resolved
+            [git_bin, "-C", entry["selected"], "worktree", "list", "--porcelain", "-z"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            errors.append(f"{entry['selected']}: git worktree list failed: {proc.stderr.strip()}")
+            continue
+        listing = proc.stdout
+        for record in listing.split("\0"):
+            if not record.startswith("worktree "):
+                continue
+            path = Path(record[len("worktree ") :])
+            if path.is_dir():
+                checkouts.append(path)
+            else:
+                errors.append(f"{path}: worktree path is missing; run git worktree prune")
+    return list(dict.fromkeys(checkouts)), errors
+
+
+def skill_profile_errors(home: Path, *, apply: bool) -> list[str]:
+    if sys.version_info < (3, 11):
+        return [f"skill profiles: {sys.executable} is Python {sys.version_info[0]}.{sys.version_info[1]}; the hook needs 3.11 or later for tomllib"]
+    git_bin = shutil.which("git")
+    if git_bin is None:
+        return ["skill profiles: git is not on PATH, so the hook cannot be given an absolute git"]
+    checkouts, errors = skill_profile_checkouts(home, git_bin)
+    changes, plan_errors = skill_profiles.plan_all(
+        checkouts, git_bin, tools=skill_profiles.HookTools(interpreter=sys.executable, git=git_bin)
+    )
+    errors.extend(plan_errors)
+    if apply:
+        errors.extend(f"skill profiles: {failure}" for failure in skill_profiles.apply(changes))
+        errors.extend(f"skill profiles: {display(path, home)} was not rendered" for path in skill_profiles.pending(changes))
+        return errors
+    for path in skill_profiles.pending(changes):
+        errors.append(f"skill profiles: {display(path, home)} is not rendered; run mise run bootstrap")
+    return errors
+
+
 def discovery(home: Path) -> int:
     errors = []
     factory_agents = ROOT / "AGENTS.md"
@@ -1359,6 +1425,7 @@ def discovery(home: Path) -> int:
     errors.extend(secret_guard_errors(home))
     errors.extend(output_guard_errors(home))
     errors.extend(github_push_errors())
+    errors.extend(skill_profile_errors(home, apply=False))
     reference_check = mcp_sync(home, "--check-references")
     if reference_check.returncode != 0:
         errors.append((reference_check.stderr or reference_check.stdout).strip())
@@ -1579,6 +1646,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="write and load only the weekly verification-skill maintenance agent",
     )
+    parser.add_argument(
+        "--skill-profiles",
+        action="store_true",
+        help="render only the Profile-scoped skill visibility of every canonical clone and worktree",
+    )
     args = parser.parse_args(argv)
     home = args.home.expanduser().resolve()
     if args.check_tool_skills:
@@ -1586,6 +1658,16 @@ def main(argv: list[str] | None = None) -> int:
     if not home.is_dir():
         print(f"bootstrap: home directory does not exist: {home}", file=sys.stderr)
         return 1
+    if args.skill_profiles:
+        guard = worktree_guard(home)
+        if guard:
+            for line in guard:
+                print(f"bootstrap: {line}", file=sys.stderr)
+            return 2
+        errors = skill_profile_errors(home, apply=True)
+        for error in errors:
+            print(f"bootstrap: {error}", file=sys.stderr)
+        return 1 if errors else 0
     if args.install_verify_agent:
         guard = worktree_guard(home)
         if guard:
@@ -1639,12 +1721,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if not setup_github_ssh(home):
         return 1
+    profile_errors = skill_profile_errors(home, apply=True)
+    for error in profile_errors:
+        print(f"bootstrap: {error}", file=sys.stderr)
     tools_present_before = all(skill_present(name) for name in read_tool_skills())
     errors = install_tool_skills(home)
     discovery_code = discovery(home)
     for error in errors:
         print(f"bootstrap: {error}", file=sys.stderr)
-    if errors or discovery_code != 0:
+    if errors or discovery_code != 0 or profile_errors:
         return 1
     if not changes and not guard_changed and not codex_hooks_changed and tools_present_before:
         print("Already bootstrapped: no changes.")

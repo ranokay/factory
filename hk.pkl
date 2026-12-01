@@ -812,6 +812,15 @@ steps {
           }
         }
       }
+      ["skill-profiles"] = new Step {
+        check = "uv run --offline --no-project --no-config --python \"$(mise which python)\" python {{root}}/scripts/skill-profiles-test.py"
+        tests {
+          ["universal, web and global skills render per Profile, merges keep user keys, a foreign hook is refused and git worktree add renders the new worktree"] {
+            run = "check"
+            expect { code = 0 }
+          }
+        }
+      }
       ["canonical-clones"] = new Step {
         check = "sh {{root}}/scripts/canonical-clones-test.sh"
         tests {
