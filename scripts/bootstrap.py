@@ -1400,11 +1400,7 @@ def skill_profile_errors(home: Path, *, apply: bool) -> list[str]:
     )
     errors.extend(plan_errors)
     if apply:
-        try:
-            skill_profiles.apply(changes)
-        except OSError as error:
-            errors.append(f"skill profiles: render failed: {error}")
-            return errors
+        errors.extend(f"skill profiles: {failure}" for failure in skill_profiles.apply(changes))
         errors.extend(f"skill profiles: {display(path, home)} was not rendered" for path in skill_profiles.pending(changes))
         return errors
     for path in skill_profiles.pending(changes):

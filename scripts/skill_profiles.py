@@ -166,9 +166,9 @@ FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 def outside_fences(agents: Path) -> str:
     """AGENTS.md text outside its code fences (CommonMark: up to 3 spaces, ``` or ~~~).
 
-    A fence that never closes hides everything after it. That is an error only when a
-    Profiles: line sits inside the unterminated region, because only then could the
-    declaration be hidden; otherwise the region declares no Profiles and is ignored.
+    A fence that never closes hides everything after it, and a truncated file looks the
+    same, so any unterminated fence is an error: the checkout is skipped rather than
+    treated as unprofiled, which would clear what it had rendered.
     """
     kept: list[str] = []
     region: list[str] = []
@@ -186,8 +186,8 @@ def outside_fences(agents: Path) -> str:
             fence = None
         else:
             region.append(line)
-    if fence is not None and PROFILES_LINE.search("".join(region)):
-        raise SkillProfileError(f"{agents} has an unclosed code fence hiding a Profiles: line")
+    if fence is not None:
+        raise SkillProfileError(f"{agents} has an unclosed code fence")
     return "".join(kept)
 
 
@@ -426,17 +426,23 @@ def _differs(change: Change) -> bool:
     return read_text(change.path) != change.text
 
 
-def apply(changes: dict[Path, Change]) -> None:
+def apply(changes: dict[Path, Change]) -> list[str]:
+    """Write every change that differs; a failed write is reported and the rest still apply."""
+    failures: list[str] = []
     for change in changes.values():
         if not _differs(change):
             continue
-        if change.text is None:
-            change.path.unlink(missing_ok=True)
-            continue
-        change.path.parent.mkdir(parents=True, exist_ok=True)
-        change.path.write_text(change.text, encoding="utf-8")
-        if change.executable:
-            change.path.chmod(0o755)
+        try:
+            if change.text is None:
+                change.path.unlink(missing_ok=True)
+                continue
+            change.path.parent.mkdir(parents=True, exist_ok=True)
+            change.path.write_text(change.text, encoding="utf-8")
+            if change.executable:
+                change.path.chmod(0o755)
+        except OSError as error:
+            failures.append(f"{change.path}: {error.strerror or error}")
+    return failures
 
 
 def render_worktree(path: Path, git_bin: str) -> int:
@@ -445,8 +451,10 @@ def render_worktree(path: Path, git_bin: str) -> int:
         for error in errors:
             print(f"skill-profiles: {error}", file=sys.stderr)
         return 1
-    apply(changes)
-    return 0
+    failures = apply(changes)
+    for failure in failures:
+        print(f"skill-profiles: {failure}", file=sys.stderr)
+    return 1 if failures else 0
 
 
 def measure(root: Path, profiles: list[str]) -> list[str]:

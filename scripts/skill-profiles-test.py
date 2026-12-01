@@ -28,6 +28,10 @@ bootstrap = importlib.util.module_from_spec(spec)
 sys.modules["bootstrap"] = bootstrap
 spec.loader.exec_module(bootstrap)
 
+# A developer's global core.hooksPath must not leak into fixtures; the renderer reads it.
+os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "fixture",
     "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
@@ -64,8 +68,7 @@ TOOLS = sp.HookTools(interpreter=sys.executable, git=GIT_BIN)
 
 def render(repo: Path) -> list[str]:
     changes, errors = sp.plan_all([repo], GIT_BIN, tools=TOOLS)
-    sp.apply(changes)
-    return errors
+    return errors + sp.apply(changes)
 
 
 def visible_in(repo: Path, skill: str) -> bool:
@@ -281,6 +284,20 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(any("foreign post-checkout hook" in error for error in errors), errors)
         self.assertIn(repo / sp.CLAUDE_PATH, changes)
 
+    def test_an_unwritable_hooks_directory_is_reported_and_the_project_files_still_render(self) -> None:
+        repo = make_repo(self.tmp, "readonly-hooks", "universal")
+        hooks = self.tmp / "readonly-hooks-dir"
+        hooks.mkdir()
+        git(repo, "config", "core.hooksPath", str(hooks))
+        hooks.chmod(0o500)
+        try:
+            changes, errors = sp.plan_all([repo], GIT_BIN, tools=TOOLS)
+            failures = sp.apply(changes)
+            self.assertTrue(any("post-checkout" in failure for failure in failures), failures)
+            self.assertTrue((repo / sp.CLAUDE_PATH).is_file())
+        finally:
+            hooks.chmod(0o700)
+
     def test_an_unprofiled_checkout_is_not_read_or_refused(self) -> None:
         repo = make_repo(self.tmp, "unprofiled-broken-settings", None)
         (repo / ".claude").mkdir()
@@ -308,10 +325,11 @@ class PlanTests(unittest.TestCase):
         with self.assertRaisesRegex(sp.SkillProfileError, "unclosed code fence"):
             sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles"))
 
-    def test_an_unclosed_fence_with_no_profiles_line_declares_nothing(self) -> None:
+    def test_an_unclosed_fence_is_an_error_even_without_a_profiles_line(self) -> None:
         repo = make_repo(self.tmp, "unclosed-empty", "universal")
         (repo / "AGENTS.md").write_text("# Fixture\n```\nexample only\n", encoding="utf-8")
-        self.assertIsNone(sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles")))
+        with self.assertRaisesRegex(sp.SkillProfileError, "unclosed code fence"):
+            sp.checkout_profiles(repo, sp.profile_names(ROOT / "profiles"))
 
     def test_an_indented_four_space_fence_is_content_not_a_closer(self) -> None:
         repo = make_repo(self.tmp, "fence-four-space", "universal")
