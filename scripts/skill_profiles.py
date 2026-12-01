@@ -430,9 +430,9 @@ def apply(changes: dict[Path, Change]) -> list[str]:
     """Write every change that differs; a failed write is reported and the rest still apply."""
     failures: list[str] = []
     for change in changes.values():
-        if not _differs(change):
-            continue
         try:
+            if not _differs(change):
+                continue
             if change.text is None:
                 change.path.unlink(missing_ok=True)
                 continue
