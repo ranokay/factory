@@ -364,9 +364,14 @@ nix = [
 for candidate in nix:
 	assert candidate in candidates, candidates
 	assert candidates.index(candidate) < candidates.index("/opt/homebrew/bin/op"), candidates
-assert all(candidate == "" or Path(candidate).is_absolute() for candidate in candidates), candidates
+assert all(Path(candidate).is_absolute() for candidate in candidates), candidates
 PY
 	[ "$code" -eq 0 ] || fail "op candidates drop a Nix path or the environment user: $output"
+	mkdir -p "$case_dir/tools"
+	printf '#!/bin/sh\nexit 1\n' >"$case_dir/tools/op"
+	chmod +x "$case_dir/tools/op"
+	run_command env HOME="$home" PATH="tools:/usr/bin:/bin" "$(mise which python)" -c 'import importlib.util, os, sys; os.chdir(sys.argv[2]); spec = importlib.util.spec_from_file_location("mcp_sync", sys.argv[1]); module = importlib.util.module_from_spec(spec); sys.modules[spec.name] = module; spec.loader.exec_module(module); assert os.path.join(os.getcwd(), "tools/op") in module.op_candidates(), module.op_candidates()' "$root/scripts/mcp-sync.py" "$case_dir"
+	[ "$code" -eq 0 ] || fail "a relative PATH entry was discarded: $output"
 	printf 'ok: the env mode finds op in the Nix paths with a bare PATH\n'
 }
 

@@ -375,15 +375,19 @@ def account_name() -> str:
 
 
 def op_candidates() -> list[str]:
-    return [
-        shutil.which("op") or "",
-        str(Path.home() / ".nix-profile" / "bin" / "op"),
-        f"/etc/profiles/per-user/{account_name()}/bin/op",
-        "/run/current-system/sw/bin/op",
-        "/opt/homebrew/bin/op",
-        "/usr/local/bin/op",
-        "/home/linuxbrew/.linuxbrew/bin/op",
-    ]
+    found = shutil.which("op")
+    candidates = [os.path.abspath(found)] if found else []
+    candidates.extend(
+        [
+            str(Path.home() / ".nix-profile" / "bin" / "op"),
+            f"/etc/profiles/per-user/{account_name()}/bin/op",
+            "/run/current-system/sw/bin/op",
+            "/opt/homebrew/bin/op",
+            "/usr/local/bin/op",
+            "/home/linuxbrew/.linuxbrew/bin/op",
+        ]
+    )
+    return candidates
 
 
 def op_binary() -> str:

@@ -345,8 +345,9 @@ def mise_data_dirs(home: Path) -> list[Path]:
 
 
 def mise_managed(path: str | Path, home: Path) -> bool:
-    candidate = Path(path)
-    return any(directory in candidate.parents for directory in mise_data_dirs(home))
+    candidates = [Path(path), Path(path).resolve()]
+    directories = mise_data_dirs(home)
+    return any(directory in candidate.parents for candidate in candidates for directory in directories)
 
 
 # launchd starts the agent without mise, and dotfiles#5 deletes global mise installs:
