@@ -322,6 +322,9 @@ def mise_data_dirs(home: Path) -> list[Path]:
     data = os.environ.get("MISE_DATA_DIR")
     if data:
         directories.append(Path(data))
+    shims = os.environ.get("MISE_SHIMS_DIR")
+    if shims:
+        directories.append(Path(shims))
     xdg = os.environ.get("XDG_DATA_HOME")
     if xdg:
         directories.append(Path(xdg) / "mise")
