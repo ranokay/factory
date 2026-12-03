@@ -12,6 +12,7 @@ Discovery paths come from the harness documentation:
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import plistlib
@@ -42,6 +43,7 @@ OP_TOKEN_TITLE = "Service Account Auth Token: Factory"
 OP_TOKEN_FIELD = "credential"
 OP_TOKEN_SERVICE = "dev.factory.op-service-account"
 SECRET_RETRY_SECONDS = 60
+LAUNCHD_PYTHON = "3.13"
 SECRET_LOG = Path("Library") / "Logs" / "factory-secrets.log"
 GC_LABEL = "dev.factory.gc"
 GC_LOG = Path("Library") / "Logs" / "factory-gc.log"
@@ -295,30 +297,107 @@ def render_mcp(home: Path) -> bool:
     return True
 
 
-def launch_interpreter() -> str:
-    executable = Path(sys.executable)
-    if executable.is_absolute() and executable.parent != Path("/usr/bin") and executable.is_file():
-        return str(executable)
-    try:
-        result = subprocess.run(["mise", "which", "python"], capture_output=True, text=True, check=False)
-    except OSError:
-        raise SystemExit("bootstrap: cannot resolve an absolute Python for the secrets agent") from None
-    resolved = result.stdout.strip()
-    if result.returncode == 0 and resolved and Path(resolved).is_file():
-        return resolved
-    raise SystemExit("bootstrap: cannot resolve an absolute Python for the secrets agent")
+def account_name() -> str:
+    return getpass.getuser()
+
+
+def binary_candidates(name: str) -> list[str]:
+    found = shutil.which(name)
+    candidates = [
+        str(Path.home() / ".nix-profile" / "bin" / name),
+        f"/etc/profiles/per-user/{account_name()}/bin/{name}",
+        f"/run/current-system/sw/bin/{name}",
+    ]
+    if found:
+        candidates.append(found)
+    candidates.extend(
+        f"{directory}/{name}"
+        for directory in ("/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")
+    )
+    return [candidate for candidate in candidates if Path(candidate).is_absolute()]
+
+
+def mise_data_dirs(home: Path) -> list[Path]:
+    directories = [
+        home / ".local" / "share" / "mise",
+        Path.home() / ".local" / "share" / "mise",
+        Path("/usr/local/share/mise"),
+    ]
+    for variable in (
+        "MISE_DATA_DIR",
+        "MISE_INSTALLS_DIR",
+        "MISE_SHIMS_DIR",
+        "MISE_SYSTEM_DATA_DIR",
+        "MISE_SYSTEM_INSTALLS_DIR",
+        "MISE_SYSTEM_SHIMS_DIR",
+        "MISE_INSTALL_STORE_DIR",
+    ):
+        value = os.environ.get(variable)
+        if value:
+            directories.append(Path(value).expanduser())
+    shared = os.environ.get("MISE_SHARED_INSTALL_DIRS")
+    if shared:
+        directories.extend(Path(value).expanduser() for value in shared.split(os.pathsep) if value)
+    xdg = os.environ.get("XDG_DATA_HOME")
+    if xdg:
+        directories.append(Path(xdg).expanduser() / "mise")
+    return directories
+
+
+def mise_managed(path: str | Path, home: Path) -> bool:
+    candidates = [Path(path), Path(path).resolve()]
+    directories = mise_data_dirs(home)
+    return any(directory in candidate.parents for candidate in candidates for directory in directories)
+
+
+# launchd starts the agent without mise, and dotfiles#5 deletes global mise installs:
+# https://github.com/ranokay/dotfiles/issues/5
+def unusable_agent_interpreter(path: str | Path, home: Path) -> bool:
+    return sys.platform == "darwin" and mise_managed(path, home)
+
+
+def agent_uv_from(candidates: list[str], home: Path) -> str:
+    existing = [candidate for candidate in candidates if Path(candidate).is_file()]
+    if not existing:
+        raise SystemExit(
+            "bootstrap: cannot resolve uv for the secrets agent; install uv with Nix or Homebrew and rerun"
+        )
+    uv = next((candidate for candidate in existing if not unusable_agent_interpreter(candidate, home)), None)
+    if uv is None:
+        raise SystemExit(
+            f"bootstrap: the secrets agent cannot run {existing[0]}: it depends on mise's data directory; "
+            "install uv with Nix or Homebrew and rerun"
+        )
+    return uv
+
+
+def agent_uv(home: Path) -> str:
+    return agent_uv_from(binary_candidates("uv"), home)
+
+
+def secret_agent_command(home: Path) -> list[str]:
+    return [
+        agent_uv(home),
+        "run",
+        "--no-project",
+        "--no-config",
+        "--managed-python",
+        "--python",
+        LAUNCHD_PYTHON,
+        str(home / ".agents" / "scripts" / "mcp-sync.py"),
+        "--env",
+    ]
 
 
 def secret_agent_path(home: Path) -> Path:
     return home / "Library" / "LaunchAgents" / f"{SECRET_LABEL}.plist"
 
 
-def secret_agent_plist(home: Path, interpreter: str | None = None) -> bytes:
-    program = home / ".agents" / "scripts" / "mcp-sync.py"
+def secret_agent_plist(home: Path) -> bytes:
     log = home / SECRET_LOG
     data = {
         "Label": SECRET_LABEL,
-        "ProgramArguments": [interpreter or launch_interpreter(), str(program), "--env"],
+        "ProgramArguments": secret_agent_command(home),
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
         "ThrottleInterval": SECRET_RETRY_SECONDS,
@@ -738,17 +817,18 @@ def secret_agent_errors(home: Path) -> list[str]:
     if len(program) < 3:
         return [f"{shown} has no program arguments; run mise run bootstrap"]
     interpreter = Path(str(program[0]))
+    if unusable_agent_interpreter(interpreter, home):
+        return [f"{shown} runs the secrets agent from mise: {interpreter}; run mise run bootstrap"]
     if not interpreter.is_file():
         return [f"{shown} names a missing interpreter: {interpreter}; run mise run bootstrap"]
-    script = Path(str(program[1]))
-    if script.name != "mcp-sync.py" or program[2] != "--env":
+    if Path(str(program[-2])).name != "mcp-sync.py" or program[-1] != "--env":
         return [f"{shown} does not run mcp-sync.py --env; run mise run bootstrap"]
     try:
-        interpreter = launch_interpreter()
+        expected = secret_agent_plist(home)
     except SystemExit as error:
         reason = str(error).removeprefix("bootstrap: ")
         return [f"{shown} cannot resolve the secrets agent interpreter ({reason}); run mise run bootstrap"]
-    if path.read_bytes() != secret_agent_plist(home, interpreter):
+    if path.read_bytes() != expected:
         return [f"{shown} differs from what bootstrap writes now; run mise run bootstrap"]
     if home == Path.home().resolve() and launchctl_binary() is not None:
         applied = mcp_sync(home, "--env", "--check")
