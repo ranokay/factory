@@ -1006,6 +1006,11 @@ steps {
             env { ["BOOTSTRAP_CASE"] = "plist-interpreter" }
             expect { code = 0 }
           }
+          ["bootstrap and its check refuse a secrets agent that depends on mise"] {
+            run = "check"
+            env { ["BOOTSTRAP_CASE"] = "unstable-interpreter" }
+            expect { code = 0 }
+          }
           ["the ssh config routes GitHub through 1Password and the origin moves to SSH"] {
             run = "check"
             env { ["BOOTSTRAP_CASE"] = "ssh-agent" }
@@ -1089,6 +1094,11 @@ steps {
           ["the env mode reads the reference and sets only the name in output"] {
             run = "check"
             env { ["MCP_SYNC_CASE"] = "env" }
+            expect { code = 0 }
+          }
+          ["the env mode finds op in the Nix profile with a bare PATH"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "nix-op" }
             expect { code = 0 }
           }
           ["an unreadable reference fails loudly and sets nothing"] {

@@ -909,8 +909,20 @@ case_secrets_agent() {
 	case $program in
 	/usr/bin/python*) fail "the secrets agent program is $program" ;;
 	esac
-	[ "$(plist_value "$plist" ProgramArguments.1)" = "$home/.agents/scripts/mcp-sync.py" ] || fail "the secrets agent program is not the Factory mcp-sync"
-	[ "$(plist_value "$plist" ProgramArguments.2)" = --env ] || fail "the secrets agent does not run --env"
+	[ -x "$program" ] || fail "the secrets agent program is not executable: $program"
+	run_python - "$plist" <<'PY'
+import plistlib
+import sys
+from pathlib import Path
+
+args = plistlib.load(open(sys.argv[1], "rb"))["ProgramArguments"]
+assert Path(args[0]).name == "uv", args
+assert args[1:7] == ["run", "--no-project", "--no-config", "--managed-python", "--python", "3.13"], args
+assert Path(args[-2]).name == "mcp-sync.py", args
+assert args[-1] == "--env", args
+assert sys.platform != "darwin" or not any("mise" in part for part in args), args
+PY
+	[ "$code" -eq 0 ] || fail "the secrets agent does not run mcp-sync.py --env on a stable uv: $output"
 	[ "$(plist_value "$plist" KeepAlive.SuccessfulExit)" = False ] || fail "the secrets agent does not retry on failure"
 	[ "$(plist_value "$plist" ThrottleInterval)" -gt 0 ] || fail "the secrets agent has no throttle"
 	[ "$(plist_value "$plist" RunAtLoad)" = True ] || fail "the secrets agent does not run at load"
@@ -921,7 +933,7 @@ case_secrets_agent() {
 	[ "$(cksum "$plist")" = "$before" ] || fail "the second bootstrap rewrote the plist"
 	run_discovery
 	[ "$code" -eq 0 ] || fail "discovery failed with the secrets agent present: $output"
-	printf 'ok: the secrets agent uses an absolute interpreter and retries loudly\n'
+	printf 'ok: the secrets agent uses a stable uv interpreter and retries loudly\n'
 }
 
 case_gc_agent() {
@@ -1046,11 +1058,22 @@ case_plist_drift() {
 	[ "$code" -ne 0 ] || fail "discovery passed with a missing interpreter in the plist"
 	expect_contains "$output" "$tilde/Library/LaunchAgents/dev.factory.secrets.plist"
 	expect_contains "$output" "/nonexistent/factory-python"
+	run_bootstrap
+	[ "$code" -eq 0 ] || fail "bootstrap did not repair the missing interpreter: $output"
 	run_python -c 'import plistlib,sys; p=sys.argv[1]; d=plistlib.loads(open(p, "rb").read()); d["ThrottleInterval"]=5; open(p, "wb").write(plistlib.dumps(d))' "$plist"
 	[ "$code" -eq 0 ] || fail "cannot drift the plist throttle: $output"
 	run_discovery
 	[ "$code" -ne 0 ] || fail "discovery passed with a stale plist"
 	expect_contains "$output" "$tilde/Library/LaunchAgents/dev.factory.secrets.plist"
+	run_bootstrap
+	[ "$code" -eq 0 ] || fail "bootstrap did not repair the stale plist: $output"
+	run_python -c 'import plistlib,sys; p=sys.argv[1]; d=plistlib.loads(open(p, "rb").read()); d["ProgramArguments"][-2]="/nonexistent/other.py"; open(p, "wb").write(plistlib.dumps(d))' "$plist"
+	[ "$code" -eq 0 ] || fail "cannot drift the plist script: $output"
+	run_discovery
+	[ "$code" -ne 0 ] || fail "discovery passed with the wrong script in the plist"
+	expect_contains "$output" "does not run mcp-sync.py --env"
+	run_bootstrap
+	[ "$code" -eq 0 ] || fail "bootstrap did not repair the wrong script: $output"
 	rm "$plist"
 	run_discovery
 	[ "$code" -ne 0 ] || fail "discovery passed without the plist"
@@ -1450,12 +1473,57 @@ case_plist_interpreter() {
 	setup_case plist-interpreter
 	run_bootstrap
 	[ "$code" -eq 0 ] || fail "bootstrap failed: $output"
-	run_python -c 'import os,sys; sys.path.insert(0, sys.argv[1]); import bootstrap; sys.executable = "/usr/bin/true"; os.environ["PATH"] = "/usr/bin:/bin"; code = bootstrap.main(["--check", "--home", sys.argv[2]]); print(f"exit={code}")' "$factory/scripts" "$home"
+	run_python -c 'import sys; sys.path.insert(0, sys.argv[1]); import bootstrap; bootstrap.stable_binary = lambda name: None; code = bootstrap.main(["--check", "--home", sys.argv[2]]); print(f"exit={code}")' "$factory/scripts" "$home"
 	[ "$code" -eq 0 ] || fail "the check run failed to execute: $output"
 	expect_contains "$output" "exit=1"
-	expect_contains "$output" "cannot resolve an absolute Python"
+	expect_contains "$output" "cannot resolve uv"
 	expect_contains "$output" "$tilde/Library/LaunchAgents/dev.factory.secrets.plist"
 	printf 'ok: an unresolvable interpreter names the plist\n'
+}
+
+case_unstable_interpreter() {
+	case $(uname -s) in
+	Darwin) ;;
+	*)
+		printf 'ok: launchd is macOS-only; the mise refusal is not exercised here\n'
+		return 0
+		;;
+	esac
+	setup_case unstable-interpreter
+	python_bin=$(mise which python)
+	mkdir -p "$home/.local/share/mise/installs/uv/bin" "$home/.local/share/mise/shims"
+	cat >"$bin/mise" <<'STUB'
+#!/bin/sh
+exit 0
+STUB
+	chmod +x "$bin/mise"
+	cat >"$home/.local/share/mise/installs/uv/bin/uv" <<'STUB'
+#!/bin/sh
+exit 1
+STUB
+	cp "$home/.local/share/mise/installs/uv/bin/uv" "$home/.local/share/mise/shims/uv"
+	chmod +x "$home/.local/share/mise/installs/uv/bin/uv" "$home/.local/share/mise/shims/uv"
+	run_command env HOME="$home" LOGNAME=mise-fixture USER=mise-fixture PATH="$home/.local/share/mise/installs/uv/bin:$bin:/usr/bin:/bin:/usr/sbin:/sbin" "$python_bin" "$factory/scripts/bootstrap.py" --home "$home"
+	[ "$code" -ne 0 ] || fail "bootstrap accepted a uv from mise installs"
+	expect_contains "$output" "$home/.local/share/mise/installs/uv/bin/uv"
+	expect_contains "$output" "mise"
+	[ ! -e "$home/Library/LaunchAgents/dev.factory.secrets.plist" ] || fail "bootstrap wrote a plist for a mise-installed uv"
+	run_command env HOME="$home" LOGNAME=mise-fixture USER=mise-fixture PATH="$home/.local/share/mise/shims:$bin:/usr/bin:/bin:/usr/sbin:/sbin" "$python_bin" "$factory/scripts/bootstrap.py" --home "$home"
+	[ "$code" -ne 0 ] || fail "bootstrap accepted a uv shim from mise"
+	expect_contains "$output" "$home/.local/share/mise/shims/uv"
+	[ ! -e "$home/Library/LaunchAgents/dev.factory.secrets.plist" ] || fail "bootstrap wrote a plist for a mise shim"
+	rm "$bin/mise"
+	mkdir -p "$home/Library/LaunchAgents"
+	for interpreter in "$home/.local/share/mise/installs/uv/bin/uv" "$home/.local/share/mise/shims/uv"; do
+		run_python -c 'import plistlib,sys; p=sys.argv[1]; d={"Label":"dev.factory.secrets","ProgramArguments":[sys.argv[2], sys.argv[3]+"/.agents/scripts/mcp-sync.py", "--env"]}; open(p, "wb").write(plistlib.dumps(d))' "$home/Library/LaunchAgents/dev.factory.secrets.plist" "$interpreter" "$home"
+		[ "$code" -eq 0 ] || fail "cannot write the fixture plist: $output"
+		run_command env HOME="$home" PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin" "$python_bin" "$factory/scripts/bootstrap.py" --check --home "$home"
+		[ "$code" -ne 0 ] || fail "the check passed with a mise-managed interpreter: $interpreter"
+		expect_contains "$output" "runs the secrets agent from mise"
+		expect_contains "$output" "$interpreter"
+		expect_contains "$output" "$tilde/Library/LaunchAgents/dev.factory.secrets.plist"
+	done
+	printf 'ok: bootstrap and its check refuse a secrets agent that depends on mise\n'
 }
 
 case_run_guard() {
@@ -1574,6 +1642,7 @@ case_all() {
 	case_verify_agent_narrow
 	case_plist_drift
 	case_plist_interpreter
+	case_unstable_interpreter
 	case_ssh_agent
 	case_ssh_no_agent
 	case_ssh_existing
@@ -1737,6 +1806,7 @@ verify-agent) case_verify_agent ;;
 verify-agent-narrow) case_verify_agent_narrow ;;
 plist-drift) case_plist_drift ;;
 plist-interpreter) case_plist_interpreter ;;
+unstable-interpreter) case_unstable_interpreter ;;
 ssh-agent) case_ssh_agent ;;
 ssh-no-agent) case_ssh_no_agent ;;
 ssh-existing) case_ssh_existing ;;

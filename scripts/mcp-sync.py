@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import getpass
 import json
 import os
 import re
@@ -369,11 +370,26 @@ def render(home: Path, servers: dict, retired: list[str], check: bool) -> int:
     return 0
 
 
+def account_name() -> str:
+    try:
+        return getpass.getuser()
+    except OSError:
+        return Path.home().name
+
+
 def op_binary() -> str:
     found = shutil.which("op")
     if found:
         return found
-    for candidate in ("/opt/homebrew/bin/op", "/usr/local/bin/op", "/home/linuxbrew/.linuxbrew/bin/op"):
+    candidates = [
+        str(Path.home() / ".nix-profile" / "bin" / "op"),
+        f"/etc/profiles/per-user/{account_name()}/bin/op",
+        "/run/current-system/sw/bin/op",
+        "/opt/homebrew/bin/op",
+        "/usr/local/bin/op",
+        "/home/linuxbrew/.linuxbrew/bin/op",
+    ]
+    for candidate in candidates:
         if Path(candidate).is_file():
             return candidate
     raise SyncError("the 1Password CLI (op) is not installed")

@@ -12,6 +12,7 @@ Discovery paths come from the harness documentation:
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import plistlib
@@ -42,6 +43,7 @@ OP_TOKEN_TITLE = "Service Account Auth Token: Factory"
 OP_TOKEN_FIELD = "credential"
 OP_TOKEN_SERVICE = "dev.factory.op-service-account"
 SECRET_RETRY_SECONDS = 60
+SECRET_PYTHON = "3.13"
 SECRET_LOG = Path("Library") / "Logs" / "factory-secrets.log"
 GC_LABEL = "dev.factory.gc"
 GC_LOG = Path("Library") / "Logs" / "factory-gc.log"
@@ -295,30 +297,85 @@ def render_mcp(home: Path) -> bool:
     return True
 
 
-def launch_interpreter() -> str:
-    executable = Path(sys.executable)
-    if executable.is_absolute() and executable.parent != Path("/usr/bin") and executable.is_file():
-        return str(executable)
+def account_name() -> str:
     try:
-        result = subprocess.run(["mise", "which", "python"], capture_output=True, text=True, check=False)
+        return getpass.getuser()
     except OSError:
-        raise SystemExit("bootstrap: cannot resolve an absolute Python for the secrets agent") from None
-    resolved = result.stdout.strip()
-    if result.returncode == 0 and resolved and Path(resolved).is_file():
-        return resolved
-    raise SystemExit("bootstrap: cannot resolve an absolute Python for the secrets agent")
+        return Path.home().name
+
+
+def stable_binary(name: str) -> str | None:
+    found = shutil.which(name)
+    candidates = [
+        str(Path.home() / ".nix-profile" / "bin" / name),
+        f"/etc/profiles/per-user/{account_name()}/bin/{name}",
+        f"/run/current-system/sw/bin/{name}",
+    ]
+    if found:
+        candidates.append(found)
+    candidates.extend(
+        f"{directory}/{name}"
+        for directory in ("/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")
+    )
+    for candidate in candidates:
+        if Path(candidate).is_file():
+            return candidate
+    return None
+
+
+def mise_data_dirs() -> list[Path]:
+    directories = [Path.home() / ".local" / "share" / "mise"]
+    data = os.environ.get("MISE_DATA_DIR")
+    if data:
+        directories.append(Path(data))
+    xdg = os.environ.get("XDG_DATA_HOME")
+    if xdg:
+        directories.append(Path(xdg) / "mise")
+    return directories
+
+
+def mise_managed(path: str | Path) -> bool:
+    candidate = Path(path)
+    return any(directory in candidate.parents for directory in mise_data_dirs())
+
+
+def agent_uv() -> str:
+    uv = stable_binary("uv")
+    if uv is None:
+        raise SystemExit(
+            "bootstrap: cannot resolve uv for the secrets agent; install uv with Nix or Homebrew and rerun"
+        )
+    if sys.platform == "darwin" and mise_managed(uv):
+        raise SystemExit(
+            f"bootstrap: the secrets agent cannot run {uv}: it depends on mise's data directory; "
+            "install uv with Nix or Homebrew and rerun"
+        )
+    return uv
+
+
+def secret_agent_command(home: Path) -> list[str]:
+    return [
+        agent_uv(),
+        "run",
+        "--no-project",
+        "--no-config",
+        "--managed-python",
+        "--python",
+        SECRET_PYTHON,
+        str(home / ".agents" / "scripts" / "mcp-sync.py"),
+        "--env",
+    ]
 
 
 def secret_agent_path(home: Path) -> Path:
     return home / "Library" / "LaunchAgents" / f"{SECRET_LABEL}.plist"
 
 
-def secret_agent_plist(home: Path, interpreter: str | None = None) -> bytes:
-    program = home / ".agents" / "scripts" / "mcp-sync.py"
+def secret_agent_plist(home: Path) -> bytes:
     log = home / SECRET_LOG
     data = {
         "Label": SECRET_LABEL,
-        "ProgramArguments": [interpreter or launch_interpreter(), str(program), "--env"],
+        "ProgramArguments": secret_agent_command(home),
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
         "ThrottleInterval": SECRET_RETRY_SECONDS,
@@ -738,17 +795,18 @@ def secret_agent_errors(home: Path) -> list[str]:
     if len(program) < 3:
         return [f"{shown} has no program arguments; run mise run bootstrap"]
     interpreter = Path(str(program[0]))
+    if sys.platform == "darwin" and mise_managed(interpreter):
+        return [f"{shown} runs the secrets agent from mise: {interpreter}; run mise run bootstrap"]
     if not interpreter.is_file():
         return [f"{shown} names a missing interpreter: {interpreter}; run mise run bootstrap"]
-    script = Path(str(program[1]))
-    if script.name != "mcp-sync.py" or program[2] != "--env":
+    if Path(str(program[-2])).name != "mcp-sync.py" or program[-1] != "--env":
         return [f"{shown} does not run mcp-sync.py --env; run mise run bootstrap"]
     try:
-        interpreter = launch_interpreter()
+        expected = secret_agent_plist(home)
     except SystemExit as error:
         reason = str(error).removeprefix("bootstrap: ")
         return [f"{shown} cannot resolve the secrets agent interpreter ({reason}); run mise run bootstrap"]
-    if path.read_bytes() != secret_agent_plist(home, interpreter):
+    if path.read_bytes() != expected:
         return [f"{shown} differs from what bootstrap writes now; run mise run bootstrap"]
     if home == Path.home().resolve() and launchctl_binary() is not None:
         applied = mcp_sync(home, "--env", "--check")

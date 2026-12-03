@@ -324,6 +324,27 @@ case_env() {
 	printf 'ok: the env mode reads the reference and sets only the name in output\n'
 }
 
+case_nix_op() {
+	setup_case nix-op
+	make_stubs
+	rm "$bin/op"
+	write_config claude '{}'
+	mkdir -p "$home/.nix-profile/bin"
+	cat >"$home/.nix-profile/bin/op" <<'STUB'
+#!/bin/sh
+set -eu
+printf 'op %s\n' "$*" >>"$STUB_LOG"
+[ "${OP_SERVICE_ACCOUNT_TOKEN:-}" = fixture-service-token ] || exit 1
+printf 'dummy-value'
+STUB
+	chmod +x "$home/.nix-profile/bin/op"
+	run_command env HOME="$home" PATH="$bin:/usr/bin:/bin" "$(mise which python)" "$root/scripts/mcp-sync.py" --home "$home" --env
+	[ "$code" -eq 0 ] || fail "setting the env failed with a Nix-only op: $output"
+	grep -q 'op read --no-newline op://factory/Context7 API/credential' "$log" || fail "the Nix op was not asked for the registry reference"
+	grep -q 'launchctl setenv CONTEXT7_API_KEY dummy-value' "$log" || fail "the Nix op did not set the launchd variable"
+	printf 'ok: the env mode finds op in the Nix profile with a bare PATH\n'
+}
+
 case_env_fail() {
 	setup_case env-fail
 	make_stubs
@@ -476,6 +497,7 @@ case_all() {
 	case_preserve
 	case_backup
 	case_env
+	case_nix_op
 	case_env_fail
 	case_reference_check
 	case_policy_conflict
@@ -495,6 +517,7 @@ symlink) case_symlink ;;
 preserve) case_preserve ;;
 backup) case_backup ;;
 env) case_env ;;
+nix-op) case_nix_op ;;
 env-fail) case_env_fail ;;
 env-check) case_env_check ;;
 literal-header) case_literal_header ;;
