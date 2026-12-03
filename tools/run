@@ -11,10 +11,10 @@ tool=$1
 shift
 case "$tool" in
 check_result | command_guard | environment_check | output_cap | run_guard | run_targets | secret_guard)
-  exec uv run --offline --no-project --no-config --python 3.13.18 python "$tool_dir/$tool.py" "$@"
+  exec uv run --offline --no-project --no-config --python 3.13 python "$tool_dir/$tool.py" "$@"
   ;;
 tests)
-  exec uv run --no-project --no-config --python 3.13.18 --with PyYAML==6.0.3 python -m unittest discover -s "$tool_dir/tests" "$@"
+  exec uv run --no-project --no-config --python 3.13 --with PyYAML==6.0.3 python -m unittest discover -s "$tool_dir/tests" "$@"
   ;;
 *)
   echo "Unknown agent tool: $tool" >&2
