@@ -1544,7 +1544,11 @@ STUB
 	[ "$code" -eq 0 ] || fail "MISE_INSTALLS_DIR is not refused: $output"
 	run_command env HOME="$home" MISE_SYSTEM_INSTALLS_DIR="$home/system-installs" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path(sys.argv[2]) / "uv/bin/uv", Path(sys.argv[3]))' "$factory/scripts" "$home/system-installs" "$home"
 	[ "$code" -eq 0 ] || fail "MISE_SYSTEM_INSTALLS_DIR is not refused: $output"
-	run_command env HOME="$home" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path("/usr/local/share/mise/installs/uv/bin/uv"), Path(sys.argv[2]))' "$factory/scripts" "$home"
+	for assignment in "MISE_SYSTEM_DATA_DIR=$home/system-data" "MISE_SYSTEM_SHIMS_DIR=$home/system-shims" "MISE_INSTALL_STORE_DIR=$home/install-store"; do
+		run_command env HOME="$home" "$assignment" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path(sys.argv[2]) / "uv", Path(sys.argv[3]))' "$factory/scripts" "${assignment#*=}" "$home"
+		[ "$code" -eq 0 ] || fail "${assignment%%=*} is not refused: $output"
+	done
+	run_command env -u MISE_SYSTEM_DATA_DIR -u MISE_SYSTEM_INSTALLS_DIR -u MISE_SYSTEM_SHIMS_DIR HOME="$home" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path("/usr/local/share/mise/installs/uv/bin/uv"), Path(sys.argv[2]))' "$factory/scripts" "$home"
 	[ "$code" -eq 0 ] || fail "the system mise installs are not refused: $output"
 	printf 'ok: bootstrap and its check refuse a secrets agent that depends on mise\n'
 }

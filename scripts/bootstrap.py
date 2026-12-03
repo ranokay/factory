@@ -330,6 +330,7 @@ def mise_data_dirs(home: Path) -> list[Path]:
         "MISE_SYSTEM_DATA_DIR",
         "MISE_SYSTEM_INSTALLS_DIR",
         "MISE_SYSTEM_SHIMS_DIR",
+        "MISE_INSTALL_STORE_DIR",
     ):
         value = os.environ.get(variable)
         if value:
