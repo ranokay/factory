@@ -376,10 +376,10 @@ def account_name() -> str:
 
 def op_binary() -> str:
     candidates = [
+        shutil.which("op") or "",
         str(Path.home() / ".nix-profile" / "bin" / "op"),
         f"/etc/profiles/per-user/{account_name()}/bin/op",
         "/run/current-system/sw/bin/op",
-        shutil.which("op") or "",
         "/opt/homebrew/bin/op",
         "/usr/local/bin/op",
         "/home/linuxbrew/.linuxbrew/bin/op",
