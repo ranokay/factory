@@ -298,13 +298,10 @@ def render_mcp(home: Path) -> bool:
 
 
 def account_name() -> str:
-    try:
-        return getpass.getuser()
-    except OSError:
-        return Path.home().name
+    return getpass.getuser()
 
 
-def stable_binary(name: str) -> str | None:
+def binary_candidates(name: str) -> list[str]:
     found = shutil.which(name)
     candidates = [
         str(Path.home() / ".nix-profile" / "bin" / name),
@@ -317,10 +314,7 @@ def stable_binary(name: str) -> str | None:
         f"{directory}/{name}"
         for directory in ("/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")
     )
-    for candidate in candidates:
-        if Path(candidate).is_file():
-            return candidate
-    return None
+    return [candidate for candidate in candidates if Path(candidate).is_absolute()]
 
 
 def mise_data_dirs() -> list[Path]:
@@ -339,15 +333,22 @@ def mise_managed(path: str | Path) -> bool:
     return any(directory in candidate.parents for directory in mise_data_dirs())
 
 
+# launchd starts the agent without mise, and dotfiles#5 deletes global mise installs:
+# https://github.com/ranokay/dotfiles/issues/5
+def unusable_agent_interpreter(path: str | Path) -> bool:
+    return sys.platform == "darwin" and mise_managed(path)
+
+
 def agent_uv() -> str:
-    uv = stable_binary("uv")
-    if uv is None:
+    candidates = [candidate for candidate in binary_candidates("uv") if Path(candidate).is_file()]
+    if not candidates:
         raise SystemExit(
             "bootstrap: cannot resolve uv for the secrets agent; install uv with Nix or Homebrew and rerun"
         )
-    if sys.platform == "darwin" and mise_managed(uv):
+    uv = next((candidate for candidate in candidates if not unusable_agent_interpreter(candidate)), None)
+    if uv is None:
         raise SystemExit(
-            f"bootstrap: the secrets agent cannot run {uv}: it depends on mise's data directory; "
+            f"bootstrap: the secrets agent cannot run {candidates[0]}: it depends on mise's data directory; "
             "install uv with Nix or Homebrew and rerun"
         )
     return uv
@@ -795,7 +796,7 @@ def secret_agent_errors(home: Path) -> list[str]:
     if len(program) < 3:
         return [f"{shown} has no program arguments; run mise run bootstrap"]
     interpreter = Path(str(program[0]))
-    if sys.platform == "darwin" and mise_managed(interpreter):
+    if unusable_agent_interpreter(interpreter):
         return [f"{shown} runs the secrets agent from mise: {interpreter}; run mise run bootstrap"]
     if not interpreter.is_file():
         return [f"{shown} names a missing interpreter: {interpreter}; run mise run bootstrap"]

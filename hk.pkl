@@ -991,7 +991,7 @@ steps {
             env { ["BOOTSTRAP_CASE"] = "verify-agent-narrow" }
             expect { code = 0 }
           }
-          ["the secrets agent uses an absolute interpreter and retries loudly"] {
+          ["the secrets agent uses a stable uv interpreter and retries loudly"] {
             run = "check"
             env { ["BOOTSTRAP_CASE"] = "secrets-agent" }
             expect { code = 0 }
@@ -1008,7 +1008,7 @@ steps {
           }
           ["bootstrap and its check refuse a secrets agent that depends on mise"] {
             run = "check"
-            env { ["BOOTSTRAP_CASE"] = "unstable-interpreter" }
+            env { ["BOOTSTRAP_CASE"] = "mise-interpreter" }
             expect { code = 0 }
           }
           ["the ssh config routes GitHub through 1Password and the origin moves to SSH"] {
@@ -1096,7 +1096,7 @@ steps {
             env { ["MCP_SYNC_CASE"] = "env" }
             expect { code = 0 }
           }
-          ["the env mode finds op in the Nix profile with a bare PATH"] {
+          ["the env mode finds op in the Nix paths with a bare PATH"] {
             run = "check"
             env { ["MCP_SYNC_CASE"] = "nix-op" }
             expect { code = 0 }

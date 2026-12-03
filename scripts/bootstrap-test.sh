@@ -916,11 +916,13 @@ import sys
 from pathlib import Path
 
 args = plistlib.load(open(sys.argv[1], "rb"))["ProgramArguments"]
+assert Path(args[0]).is_absolute(), args
 assert Path(args[0]).name == "uv", args
 assert args[1:7] == ["run", "--no-project", "--no-config", "--managed-python", "--python", "3.13"], args
 assert Path(args[-2]).name == "mcp-sync.py", args
 assert args[-1] == "--env", args
-assert sys.platform != "darwin" or not any("mise" in part for part in args), args
+assert sys.platform != "darwin" or "/mise/installs/" not in args[0], args
+assert sys.platform != "darwin" or "/mise/shims/" not in args[0], args
 PY
 	[ "$code" -eq 0 ] || fail "the secrets agent does not run mcp-sync.py --env on a stable uv: $output"
 	[ "$(plist_value "$plist" KeepAlive.SuccessfulExit)" = False ] || fail "the secrets agent does not retry on failure"
@@ -1473,7 +1475,7 @@ case_plist_interpreter() {
 	setup_case plist-interpreter
 	run_bootstrap
 	[ "$code" -eq 0 ] || fail "bootstrap failed: $output"
-	run_python -c 'import sys; sys.path.insert(0, sys.argv[1]); import bootstrap; bootstrap.stable_binary = lambda name: None; code = bootstrap.main(["--check", "--home", sys.argv[2]]); print(f"exit={code}")' "$factory/scripts" "$home"
+	run_python -c 'import sys; sys.path.insert(0, sys.argv[1]); import bootstrap; bootstrap.binary_candidates = lambda name: []; code = bootstrap.main(["--check", "--home", sys.argv[2]]); print(f"exit={code}")' "$factory/scripts" "$home"
 	[ "$code" -eq 0 ] || fail "the check run failed to execute: $output"
 	expect_contains "$output" "exit=1"
 	expect_contains "$output" "cannot resolve uv"
@@ -1481,7 +1483,7 @@ case_plist_interpreter() {
 	printf 'ok: an unresolvable interpreter names the plist\n'
 }
 
-case_unstable_interpreter() {
+case_mise_interpreter() {
 	case $(uname -s) in
 	Darwin) ;;
 	*)
@@ -1489,7 +1491,7 @@ case_unstable_interpreter() {
 		return 0
 		;;
 	esac
-	setup_case unstable-interpreter
+	setup_case mise-interpreter
 	python_bin=$(mise which python)
 	mkdir -p "$home/.local/share/mise/installs/uv/bin" "$home/.local/share/mise/shims"
 	cat >"$bin/mise" <<'STUB'
@@ -1642,7 +1644,7 @@ case_all() {
 	case_verify_agent_narrow
 	case_plist_drift
 	case_plist_interpreter
-	case_unstable_interpreter
+	case_mise_interpreter
 	case_ssh_agent
 	case_ssh_no_agent
 	case_ssh_existing
@@ -1806,7 +1808,7 @@ verify-agent) case_verify_agent ;;
 verify-agent-narrow) case_verify_agent_narrow ;;
 plist-drift) case_plist_drift ;;
 plist-interpreter) case_plist_interpreter ;;
-unstable-interpreter) case_unstable_interpreter ;;
+mise-interpreter) case_mise_interpreter ;;
 ssh-agent) case_ssh_agent ;;
 ssh-no-agent) case_ssh_no_agent ;;
 ssh-existing) case_ssh_existing ;;

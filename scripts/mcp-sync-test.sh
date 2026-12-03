@@ -342,7 +342,24 @@ STUB
 	[ "$code" -eq 0 ] || fail "setting the env failed with a Nix-only op: $output"
 	grep -q 'op read --no-newline op://factory/Context7 API/credential' "$log" || fail "the Nix op was not asked for the registry reference"
 	grep -q 'launchctl setenv CONTEXT7_API_KEY dummy-value' "$log" || fail "the Nix op did not set the launchd variable"
-	printf 'ok: the env mode finds op in the Nix profile with a bare PATH\n'
+	run_python - "$root/scripts/mcp-sync.py" <<'PY'
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+os.environ["LOGNAME"] = "nix-fixture"
+os.environ["USER"] = "nix-fixture"
+os.environ["PATH"] = "/usr/bin:/bin"
+spec = importlib.util.spec_from_file_location("mcp_sync", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+wanted = "/etc/profiles/per-user/nix-fixture/bin/op"
+Path.is_file = lambda self: str(self) == wanted
+assert module.op_binary() == wanted, wanted
+PY
+	[ "$code" -eq 0 ] || fail "op_binary does not check /etc/profiles/per-user/<user>/bin/op from the environment: $output"
+	printf 'ok: the env mode finds op in the Nix paths with a bare PATH\n'
 }
 
 case_env_fail() {

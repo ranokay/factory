@@ -371,26 +371,21 @@ def render(home: Path, servers: dict, retired: list[str], check: bool) -> int:
 
 
 def account_name() -> str:
-    try:
-        return getpass.getuser()
-    except OSError:
-        return Path.home().name
+    return getpass.getuser()
 
 
 def op_binary() -> str:
-    found = shutil.which("op")
-    if found:
-        return found
     candidates = [
         str(Path.home() / ".nix-profile" / "bin" / "op"),
         f"/etc/profiles/per-user/{account_name()}/bin/op",
         "/run/current-system/sw/bin/op",
+        shutil.which("op") or "",
         "/opt/homebrew/bin/op",
         "/usr/local/bin/op",
         "/home/linuxbrew/.linuxbrew/bin/op",
     ]
     for candidate in candidates:
-        if Path(candidate).is_file():
+        if candidate and Path(candidate).is_absolute() and Path(candidate).is_file():
             return candidate
     raise SyncError("the 1Password CLI (op) is not installed")
 
