@@ -43,7 +43,7 @@ OP_TOKEN_TITLE = "Service Account Auth Token: Factory"
 OP_TOKEN_FIELD = "credential"
 OP_TOKEN_SERVICE = "dev.factory.op-service-account"
 SECRET_RETRY_SECONDS = 60
-SECRET_PYTHON = "3.13"
+LAUNCHD_PYTHON = "3.13"
 SECRET_LOG = Path("Library") / "Logs" / "factory-secrets.log"
 GC_LABEL = "dev.factory.gc"
 GC_LOG = Path("Library") / "Logs" / "factory-gc.log"
@@ -318,8 +318,19 @@ def binary_candidates(name: str) -> list[str]:
 
 
 def mise_data_dirs(home: Path) -> list[Path]:
-    directories = [home / ".local" / "share" / "mise", Path.home() / ".local" / "share" / "mise"]
-    for variable in ("MISE_DATA_DIR", "MISE_INSTALLS_DIR", "MISE_SHIMS_DIR"):
+    directories = [
+        home / ".local" / "share" / "mise",
+        Path.home() / ".local" / "share" / "mise",
+        Path("/usr/local/share/mise"),
+    ]
+    for variable in (
+        "MISE_DATA_DIR",
+        "MISE_INSTALLS_DIR",
+        "MISE_SHIMS_DIR",
+        "MISE_SYSTEM_DATA_DIR",
+        "MISE_SYSTEM_INSTALLS_DIR",
+        "MISE_SYSTEM_SHIMS_DIR",
+    ):
         value = os.environ.get(variable)
         if value:
             directories.append(Path(value).expanduser())
@@ -367,7 +378,7 @@ def secret_agent_command(home: Path) -> list[str]:
         "--no-config",
         "--managed-python",
         "--python",
-        SECRET_PYTHON,
+        LAUNCHD_PYTHON,
         str(home / ".agents" / "scripts" / "mcp-sync.py"),
         "--env",
     ]
