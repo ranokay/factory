@@ -335,6 +335,9 @@ def mise_data_dirs(home: Path) -> list[Path]:
         value = os.environ.get(variable)
         if value:
             directories.append(Path(value).expanduser())
+    shared = os.environ.get("MISE_SHARED_INSTALL_DIRS")
+    if shared:
+        directories.extend(Path(value).expanduser() for value in shared.split(os.pathsep) if value)
     xdg = os.environ.get("XDG_DATA_HOME")
     if xdg:
         directories.append(Path(xdg).expanduser() / "mise")

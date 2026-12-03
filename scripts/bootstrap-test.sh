@@ -1548,8 +1548,10 @@ STUB
 		run_command env HOME="$home" "$assignment" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path(sys.argv[2]) / "uv", Path(sys.argv[3]))' "$factory/scripts" "${assignment#*=}" "$home"
 		[ "$code" -eq 0 ] || fail "${assignment%%=*} is not refused: $output"
 	done
-	run_command env -u MISE_SYSTEM_DATA_DIR -u MISE_SYSTEM_INSTALLS_DIR -u MISE_SYSTEM_SHIMS_DIR HOME="$home" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path("/usr/local/share/mise/installs/uv/bin/uv"), Path(sys.argv[2]))' "$factory/scripts" "$home"
+	run_command env -u MISE_SYSTEM_DATA_DIR -u MISE_SYSTEM_INSTALLS_DIR -u MISE_SYSTEM_SHIMS_DIR -u MISE_INSTALL_STORE_DIR HOME="$home" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path("/usr/local/share/mise/installs/uv/bin/uv"), Path(sys.argv[2]))' "$factory/scripts" "$home"
 	[ "$code" -eq 0 ] || fail "the system mise installs are not refused: $output"
+	run_command env HOME="$home" MISE_SHARED_INSTALL_DIRS="$home/shared-one:$home/shared-two" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path(sys.argv[2]) / "uv/bin/uv", Path(sys.argv[3]))' "$factory/scripts" "$home/shared-two" "$home"
+	[ "$code" -eq 0 ] || fail "MISE_SHARED_INSTALL_DIRS is not refused: $output"
 	printf 'ok: bootstrap and its check refuse a secrets agent that depends on mise\n'
 }
 
