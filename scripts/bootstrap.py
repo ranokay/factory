@@ -319,15 +319,13 @@ def binary_candidates(name: str) -> list[str]:
 
 def mise_data_dirs(home: Path) -> list[Path]:
     directories = [home / ".local" / "share" / "mise", Path.home() / ".local" / "share" / "mise"]
-    data = os.environ.get("MISE_DATA_DIR")
-    if data:
-        directories.append(Path(data))
-    shims = os.environ.get("MISE_SHIMS_DIR")
-    if shims:
-        directories.append(Path(shims))
+    for variable in ("MISE_DATA_DIR", "MISE_INSTALLS_DIR", "MISE_SHIMS_DIR"):
+        value = os.environ.get(variable)
+        if value:
+            directories.append(Path(value).expanduser())
     xdg = os.environ.get("XDG_DATA_HOME")
     if xdg:
-        directories.append(Path(xdg) / "mise")
+        directories.append(Path(xdg).expanduser() / "mise")
     return directories
 
 

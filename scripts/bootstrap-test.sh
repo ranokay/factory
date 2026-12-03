@@ -1540,6 +1540,8 @@ STUB
 	[ "$code" -eq 0 ] || fail "XDG_DATA_HOME is not refused: $output"
 	run_command env HOME="$home" MISE_SHIMS_DIR="$home/shims" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path(sys.argv[2]) / "uv", Path(sys.argv[3]))' "$factory/scripts" "$home/shims" "$home"
 	[ "$code" -eq 0 ] || fail "MISE_SHIMS_DIR is not refused: $output"
+	run_command env HOME="$home" MISE_INSTALLS_DIR="$home/installs" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path(sys.argv[2]) / "uv/bin/uv", Path(sys.argv[3]))' "$factory/scripts" "$home/installs" "$home"
+	[ "$code" -eq 0 ] || fail "MISE_INSTALLS_DIR is not refused: $output"
 	printf 'ok: bootstrap and its check refuse a secrets agent that depends on mise\n'
 }
 
