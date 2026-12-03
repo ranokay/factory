@@ -353,12 +353,20 @@ os.environ["USER"] = "nix-fixture"
 os.environ["PATH"] = "/usr/bin:/bin"
 spec = importlib.util.spec_from_file_location("mcp_sync", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
 spec.loader.exec_module(module)
-wanted = "/etc/profiles/per-user/nix-fixture/bin/op"
-Path.is_file = lambda self: str(self) == wanted
-assert module.op_binary() == wanted, wanted
+candidates = module.op_candidates()
+nix = [
+	"/etc/profiles/per-user/nix-fixture/bin/op",
+	"/run/current-system/sw/bin/op",
+	str(Path.home() / ".nix-profile/bin/op"),
+]
+for candidate in nix:
+	assert candidate in candidates, candidates
+	assert candidates.index(candidate) < candidates.index("/opt/homebrew/bin/op"), candidates
+assert all(candidate == "" or Path(candidate).is_absolute() for candidate in candidates), candidates
 PY
-	[ "$code" -eq 0 ] || fail "op_binary does not check /etc/profiles/per-user/<user>/bin/op from the environment: $output"
+	[ "$code" -eq 0 ] || fail "op candidates drop a Nix path or the environment user: $output"
 	printf 'ok: the env mode finds op in the Nix paths with a bare PATH\n'
 }
 

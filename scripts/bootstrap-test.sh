@@ -919,6 +919,7 @@ args = plistlib.load(open(sys.argv[1], "rb"))["ProgramArguments"]
 assert Path(args[0]).is_absolute(), args
 assert Path(args[0]).name == "uv", args
 assert args[1:7] == ["run", "--no-project", "--no-config", "--managed-python", "--python", "3.13"], args
+assert len(args) == 9, args
 assert Path(args[-2]).name == "mcp-sync.py", args
 assert args[-1] == "--env", args
 assert sys.platform != "darwin" or "/mise/installs/" not in args[0], args
@@ -1525,6 +1526,18 @@ STUB
 		expect_contains "$output" "$interpreter"
 		expect_contains "$output" "$tilde/Library/LaunchAgents/dev.factory.secrets.plist"
 	done
+	mkdir -p "$home/stable"
+	printf '#!/bin/sh\nexit 1\n' >"$home/stable/uv"
+	chmod +x "$home/stable/uv"
+	run_command env HOME="$home" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.agent_uv_from([sys.argv[2], sys.argv[3]], Path(sys.argv[4])) == sys.argv[3]' "$factory/scripts" "$home/.local/share/mise/installs/uv/bin/uv" "$home/stable/uv" "$home"
+	[ "$code" -eq 0 ] || fail "a stable uv after a mise uv was not selected: $output"
+	run_command env HOME="$home" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; bootstrap.agent_uv_from([sys.argv[2]], Path(sys.argv[3]))' "$factory/scripts" "$home/.local/share/mise/installs/uv/bin/uv" "$home"
+	[ "$code" -ne 0 ] || fail "a mise-only candidate list was accepted"
+	expect_contains "$output" "mise"
+	run_command env HOME="$home" MISE_DATA_DIR="$home/alt" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path(sys.argv[2]) / "installs/uv/bin/uv", Path(sys.argv[3]))' "$factory/scripts" "$home/alt" "$home"
+	[ "$code" -eq 0 ] || fail "MISE_DATA_DIR is not refused: $output"
+	run_command env HOME="$home" XDG_DATA_HOME="$home/xdg" "$python_bin" -c 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import bootstrap; assert bootstrap.unusable_agent_interpreter(Path(sys.argv[2]) / "mise/installs/uv/bin/uv", Path(sys.argv[3]))' "$factory/scripts" "$home/xdg" "$home"
+	[ "$code" -eq 0 ] || fail "XDG_DATA_HOME is not refused: $output"
 	printf 'ok: bootstrap and its check refuse a secrets agent that depends on mise\n'
 }
 

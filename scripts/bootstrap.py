@@ -317,8 +317,8 @@ def binary_candidates(name: str) -> list[str]:
     return [candidate for candidate in candidates if Path(candidate).is_absolute()]
 
 
-def mise_data_dirs() -> list[Path]:
-    directories = [Path.home() / ".local" / "share" / "mise"]
+def mise_data_dirs(home: Path) -> list[Path]:
+    directories = [home / ".local" / "share" / "mise", Path.home() / ".local" / "share" / "mise"]
     data = os.environ.get("MISE_DATA_DIR")
     if data:
         directories.append(Path(data))
@@ -328,35 +328,39 @@ def mise_data_dirs() -> list[Path]:
     return directories
 
 
-def mise_managed(path: str | Path) -> bool:
+def mise_managed(path: str | Path, home: Path) -> bool:
     candidate = Path(path)
-    return any(directory in candidate.parents for directory in mise_data_dirs())
+    return any(directory in candidate.parents for directory in mise_data_dirs(home))
 
 
 # launchd starts the agent without mise, and dotfiles#5 deletes global mise installs:
 # https://github.com/ranokay/dotfiles/issues/5
-def unusable_agent_interpreter(path: str | Path) -> bool:
-    return sys.platform == "darwin" and mise_managed(path)
+def unusable_agent_interpreter(path: str | Path, home: Path) -> bool:
+    return sys.platform == "darwin" and mise_managed(path, home)
 
 
-def agent_uv() -> str:
-    candidates = [candidate for candidate in binary_candidates("uv") if Path(candidate).is_file()]
-    if not candidates:
+def agent_uv_from(candidates: list[str], home: Path) -> str:
+    existing = [candidate for candidate in candidates if Path(candidate).is_file()]
+    if not existing:
         raise SystemExit(
             "bootstrap: cannot resolve uv for the secrets agent; install uv with Nix or Homebrew and rerun"
         )
-    uv = next((candidate for candidate in candidates if not unusable_agent_interpreter(candidate)), None)
+    uv = next((candidate for candidate in existing if not unusable_agent_interpreter(candidate, home)), None)
     if uv is None:
         raise SystemExit(
-            f"bootstrap: the secrets agent cannot run {candidates[0]}: it depends on mise's data directory; "
+            f"bootstrap: the secrets agent cannot run {existing[0]}: it depends on mise's data directory; "
             "install uv with Nix or Homebrew and rerun"
         )
     return uv
 
 
+def agent_uv(home: Path) -> str:
+    return agent_uv_from(binary_candidates("uv"), home)
+
+
 def secret_agent_command(home: Path) -> list[str]:
     return [
-        agent_uv(),
+        agent_uv(home),
         "run",
         "--no-project",
         "--no-config",
@@ -796,7 +800,7 @@ def secret_agent_errors(home: Path) -> list[str]:
     if len(program) < 3:
         return [f"{shown} has no program arguments; run mise run bootstrap"]
     interpreter = Path(str(program[0]))
-    if unusable_agent_interpreter(interpreter):
+    if unusable_agent_interpreter(interpreter, home):
         return [f"{shown} runs the secrets agent from mise: {interpreter}; run mise run bootstrap"]
     if not interpreter.is_file():
         return [f"{shown} names a missing interpreter: {interpreter}; run mise run bootstrap"]

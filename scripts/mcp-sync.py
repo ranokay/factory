@@ -374,8 +374,8 @@ def account_name() -> str:
     return getpass.getuser()
 
 
-def op_binary() -> str:
-    candidates = [
+def op_candidates() -> list[str]:
+    return [
         shutil.which("op") or "",
         str(Path.home() / ".nix-profile" / "bin" / "op"),
         f"/etc/profiles/per-user/{account_name()}/bin/op",
@@ -384,7 +384,10 @@ def op_binary() -> str:
         "/usr/local/bin/op",
         "/home/linuxbrew/.linuxbrew/bin/op",
     ]
-    for candidate in candidates:
+
+
+def op_binary() -> str:
+    for candidate in op_candidates():
         if candidate and Path(candidate).is_absolute() and Path(candidate).is_file():
             return candidate
     raise SyncError("the 1Password CLI (op) is not installed")
