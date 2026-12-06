@@ -113,7 +113,7 @@ The `mise run gc` task that prunes stale worktrees, old Verification Evidence, p
 _Avoid_: cleanup, janitor
 
 **Definition of Done**:
-Gates green, Verification Evidence inspected, and every review finding fixed or filed as a linked issue.
+Gates green, Verification Evidence inspected, and every review finding fixed in the PR or answered as not a bug.
 _Avoid_: done, complete, ready
 
 **Protected Surface**:
