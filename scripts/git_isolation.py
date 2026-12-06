@@ -19,6 +19,6 @@ FIXTURE_GIT = {
 }
 
 
-def forget_hook_repository(environment=os.environ):
+def forget_hook_repository():
     for name in HOOK_REPOSITORY_VARIABLES:
-        environment.pop(name, None)
+        os.environ.pop(name, None)
