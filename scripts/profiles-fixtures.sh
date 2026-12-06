@@ -8,7 +8,9 @@ ignored="${HOME}/.config/mise/config.toml:${HOME}/.mise.toml"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/factory-profiles.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
-unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_PREFIX
+hook_git_variables=$(PYTHONPATH="$script_dir" "$python" -c 'import git_isolation; print(" ".join(git_isolation.HOOK_GIT_VARIABLES))')
+# shellcheck disable=SC2086 # one word per variable name
+unset $hook_git_variables
 
 fixture_env() {
 	PATH="$tmp/fake-gh/bin:$PATH" MISE_CEILING_PATHS="$tmp" MISE_IGNORED_CONFIG_PATHS="$ignored" "$@"

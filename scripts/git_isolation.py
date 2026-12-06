@@ -1,12 +1,14 @@
 import os
 
-HOOK_REPOSITORY_VARIABLES = (
+HOOK_GIT_VARIABLES = (
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_COMMON_DIR",
     "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY",
     "GIT_PREFIX",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
 )
 
 FIXTURE_GIT = {
@@ -20,5 +22,5 @@ FIXTURE_GIT = {
 
 
 def forget_hook_repository():
-    for name in HOOK_REPOSITORY_VARIABLES:
+    for name in HOOK_GIT_VARIABLES:
         os.environ.pop(name, None)
