@@ -75,3 +75,22 @@ if ! yq -e -p=json '.tools | length > 0' "$config" >/dev/null; then
 fi
 codacy-analysis analyze . --config-file "$config" --install-dependencies --no-log --no-update-notifier
 '''
+
+["mcp:project"]
+description = "Render the Profile-scoped MCP configs for this repository"
+usage = '''
+flag "--check" help="Report drift without writing"
+'''
+run = '''
+factory=${FACTORY_CHECKOUT:-$HOME/.agents}
+script="$factory/scripts/mcp-sync.py"
+[ -f "$script" ] || {
+  printf 'mcp:project: %s is missing; run mise run bootstrap or set FACTORY_CHECKOUT to a Factory checkout\n' "$script" >&2
+  exit 1
+}
+python=$(mise -C "$factory" which python 2>/dev/null) && [ -x "$python" ] || {
+  printf 'mcp:project: the Factory checkout %s has no pinned Python; run mise install in it\n' "$factory" >&2
+  exit 1
+}
+exec "$python" "$script" --project "$(pwd -P)"{% if usage.check %} --check{% endif %}
+'''

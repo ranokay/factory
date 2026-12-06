@@ -152,6 +152,10 @@ _Avoid_: language standards
 A Profile for one target platform: its stack choices and architecture rules.
 _Avoid_: domain, target standards
 
+**Project MCP config**:
+The native MCP files the renderer writes into one repository for its Profile-scoped servers: `.mcp.json`, `opencode.json`, `.codex/config.toml`, and Claude Code's approval state. Local to the checkout and never committed.
+_Avoid_: project MCP file, local MCP config
+
 ### Skills
 
 **Vendored Skill**:
