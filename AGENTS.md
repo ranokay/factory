@@ -29,7 +29,7 @@ Before editing a package, read `~/.agents/profiles/<name>/standards.md` for ever
 
 1. `mise run check` passes locally and in CI.
 2. Verification Evidence comes from the repo's `verify-<app>` skill, is inspected by the Supervisor, and, when the change has a visual surface, is attached through the `evidence` skill (images and videos only, at most 5). A non-visual change attaches nothing; its evidence comment is the summary and receipt.
-3. Every review finding is fixed, or filed as an issue linked from the PR.
+3. Every review finding is fixed in the PR, whatever its severity, or answered `Not a bug: <reason>`. A finding becomes an issue only when its fix needs ranokay's decision or access, or is a separate feature, and the PR says why.
 
 Deferred work becomes an issue: never a TODO, a follow-up note in the PR body, or a skipped test.
 
