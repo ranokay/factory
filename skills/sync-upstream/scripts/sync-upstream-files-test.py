@@ -225,7 +225,7 @@ class SyncUpstreamFiles(SyncFixture):
             self.skipTest("mise is not installed")
         if not token:
             self.skipTest("gh is not authenticated")
-        env = dict(self.env, MISE_TRUSTED_CONFIG_PATHS=str(target), GITHUB_TOKEN=token)
+        env = dict(self.env, MISE_TRUSTED_CONFIG_PATHS=str(target), MISE_DISABLE_TOOLS="gh", GITHUB_TOKEN=token)
         for task in ("check:lint", "check:security", "check:test"):
             with self.subTest(task=task):
                 result = subprocess.run(  # nosec B603  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit -- the test runs the seeded repo's own pinned tasks

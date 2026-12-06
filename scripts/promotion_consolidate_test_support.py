@@ -8,6 +8,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from git_isolation import FIXTURE_GIT, forget_hook_repository
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -88,6 +91,10 @@ def proposal_members(stdout):
 
 class Pass(unittest.TestCase):
     def setUp(self):
+        environment = mock.patch.dict(os.environ, FIXTURE_GIT)
+        environment.start()
+        self.addCleanup(environment.stop)
+        forget_hook_repository()
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)

@@ -17,6 +17,8 @@ includes = ["profiles/universal/tasks.toml"]
 
 [env]
 FACTORY_CHECKOUT = "{{ config_root }}"
+# A developer's global hk hooks would fire on every fixture commit; only hk's installed hook launcher reads HK=0, so Gates that run hk directly are unaffected (https://hk.jdx.dev/environment_variables.html).
+HK = "0"
 
 [tasks.check]
 description = "Run every Gate and record the clean HEAD result"
