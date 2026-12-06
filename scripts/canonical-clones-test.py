@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
+from git_isolation import FIXTURE_GIT, forget_hook_repository
+
 SCRIPT = Path(__file__).with_name('canonical-clones.py')
 spec = importlib.util.spec_from_file_location('clones', SCRIPT)
 clones = importlib.util.module_from_spec(spec)
@@ -33,9 +35,10 @@ class ClonesTest(unittest.TestCase):
         t3 = bindir / 't3'
         t3.write_text('#!/bin/sh\necho "No T3 Code project matches fixture" >&2\nexit 1\n')
         t3.chmod(0o755)
-        env = patch.dict(os.environ, {'PATH': str(bindir) + os.pathsep + os.environ.get('PATH', '')})
+        env = patch.dict(os.environ, {'PATH': str(bindir) + os.pathsep + os.environ.get('PATH', ''), **FIXTURE_GIT})
         env.start()
         self.addCleanup(env.stop)
+        forget_hook_repository()
 
     def git(self, path, *args):
         return run('git', '-C', str(path), *args).stdout.strip()

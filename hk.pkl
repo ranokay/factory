@@ -508,6 +508,13 @@ steps {
               }
             }
           }
+          ["fetch check ignores the repository a git hook exports"] {
+            run = "check"
+            tmpdir = true
+            before = "\(fixture) clean && git init -q decoy"
+            after = "GIT_DIR=\"$PWD/decoy/.git\" uv run {{root}}/scripts/skills-sync.py --check --fetch --root . && ! git -C decoy rev-parse -q --verify HEAD"
+            expect { code = 0 }
+          }
           ["fetch check rejects a tampered file and lock"] {
             run = "check"
             tmpdir = true
@@ -817,6 +824,13 @@ steps {
         tests {
           ["inventory and migration fixtures pass"] {
             run = "check"
+            expect { code = 0 }
+          }
+          ["fixtures leave the repository a git hook exports alone"] {
+            run = "check"
+            tmpdir = true
+            before = "git init -q decoy"
+            after = "GIT_DIR=\"$PWD/decoy/.git\" sh {{root}}/scripts/canonical-clones-test.sh && ! git -C decoy rev-parse -q --verify HEAD && test \"$(git -C decoy config --get core.bare)\" = false && ! git -C decoy config --local --get user.name"
             expect { code = 0 }
           }
         }
@@ -1871,4 +1885,8 @@ steps {
       }
     }
   }
+}
+
+hooks {
+  ["pre-commit"] { enabled = false }
 }

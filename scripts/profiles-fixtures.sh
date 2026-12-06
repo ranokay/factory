@@ -8,8 +8,14 @@ ignored="${HOME}/.config/mise/config.toml:${HOME}/.mise.toml"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/factory-profiles.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_PREFIX
+
 fixture_env() {
 	PATH="$tmp/fake-gh/bin:$PATH" MISE_CEILING_PATHS="$tmp" MISE_IGNORED_CONFIG_PATHS="$ignored" "$@"
+}
+
+fixture_git() {
+	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git "$@"
 }
 
 mkdir -p "$tmp/profiles"
@@ -60,9 +66,9 @@ run_fixture() {
 	repo=$tmp/$name
 	mkdir -p "$repo"
 	cp -R "$root/profiles/$name/tests/fixture/." "$repo/"
-	git -C "$repo" init -q
-	git -C "$repo" add -A
-	git -C "$repo" -c user.name=profiles-fixtures -c user.email=fixtures@invalid commit -qm fixture
+	fixture_git -C "$repo" init -q
+	fixture_git -C "$repo" add -A
+	fixture_git -C "$repo" -c user.name=profiles-fixtures -c user.email=fixtures@invalid commit -qm fixture
 	(
 		cd "$repo"
 		fixture_env mise install

@@ -205,6 +205,7 @@ setup_case() {
 	make_stubs "$bin"
 	: >"$log"
 	export STUB_LOG="$log"
+	export MISE_DISABLE_TOOLS=npm:ctx7,npm:rea-agents,gh
 	PATH="$bin:$base_path"
 }
 

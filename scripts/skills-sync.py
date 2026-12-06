@@ -11,6 +11,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from git_isolation import forget_hook_repository
+
 LOCK_VERSION = 1
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 HASH = re.compile(r"^[0-9a-f]{64}$")
@@ -420,6 +422,7 @@ def update(root, lock):
 
 
 def main():
+    forget_hook_repository()
     parser = argparse.ArgumentParser(
         description="Sync Vendored Skills at their pinned commits, or check them for drift.",
     )
