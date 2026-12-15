@@ -1140,6 +1140,76 @@ steps {
             env { ["MCP_SYNC_CASE"] = "malformed" }
             expect { code = 0 }
           }
+          ["the previous global cua-driver entry is removed in each harness form"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "migrate-match" }
+            expect { code = 0 }
+          }
+          ["a foreign cua-driver entry is not matched by the migration"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "migrate-foreign" }
+            expect { code = 0 }
+          }
+          ["ambiguous or unknown scopes are named errors"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "scope-invalid" }
+            expect { code = 0 }
+          }
+          ["an apple project gets cua-driver in every native config, approved and excluded"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-apple" }
+            expect { code = 0 }
+          }
+          ["a universal project gets no scoped server and leaving apple removes it"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-universal" }
+            expect { code = 0 }
+          }
+          ["the project check reports a missing approval or exclude and the render repairs it"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-drift" }
+            expect { code = 0 }
+          }
+          ["the project configs are excluded locally, never edited in a tracked .gitignore"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-exclude" }
+            expect { code = 0 }
+          }
+          ["a project without one clear Profiles line or a known Profile is a named error"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-no-profiles" }
+            expect { code = 0 }
+          }
+          ["unmanaged project entries and settings survive the render"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-unmanaged" }
+            expect { code = 0 }
+          }
+          ["a project secret header uses each harness env syntax and holds no value"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-secret" }
+            expect { code = 0 }
+          }
+          ["the installed copy resolves Profiles from its own profiles directory"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-installed" }
+            expect { code = 0 }
+          }
+          ["the mcp:project task resolves the Factory Python and renders the project configs"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-task" }
+            expect { code = 0 }
+          }
+          ["a Factory checkout without its pinned Python fails with a named error"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "project-task-no-toolchain" }
+            expect { code = 0 }
+          }
+          ["a missing registry fails with its file error, not an empty registry"] {
+            run = "check"
+            env { ["MCP_SYNC_CASE"] = "missing-registry" }
+            expect { code = 0 }
+          }
         }
       }
       ["triage"] = new Step {

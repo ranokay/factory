@@ -10,6 +10,7 @@ Profiles: universal
 - `mise run assets`: every brand export from `assets/brand`; add `--check` to verify
 - `mise run dev`: <what it starts>
 - `mise run build`: <what it produces>
+- `mise run mcp:project`: render this repo's Profile-scoped MCP configs; add `--check` to verify (ADR 0022)
 
 ## Constraints
 

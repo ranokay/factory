@@ -16,8 +16,17 @@
       "transport": "stdio",
       "command": "~/.local/bin/cua-driver",
       "args": ["mcp"],
-      "targets": ["claude-code", "opencode", "codex"]
+      "targets": ["claude-code", "opencode", "codex"],
+      "profiles": ["apple"]
     }
   },
-  "retired": ["caveman"]
+  "retired": ["caveman", "cua", "rea"],
+  "migrated": {
+    "cua-driver": {
+      "transport": "stdio",
+      "command": "~/.local/bin/cua-driver",
+      "args": ["mcp"],
+      "targets": ["claude-code", "opencode", "codex"]
+    }
+  }
 }

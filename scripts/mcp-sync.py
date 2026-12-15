@@ -4,15 +4,23 @@
 Registry entries never hold secret values: a secret header names the
 environment variable that carries the value and the ``op://`` reference the
 LaunchAgent reads it from. Each harness config gets that harness's own
-env-var syntax, so a rendered config is safe to commit or share. A harness
-whose config does not exist yet (it has never run) gets a minimal valid
-config holding the registry servers that target it, plus Codex's shell
-environment policy.
+env-var syntax, so a rendered config is safe to commit or share.
+
+A server without ``profiles`` is global and renders into each harness's user
+config. A server with ``profiles`` names Profiles under ``profiles/`` and
+renders only into the Project MCP configs of repositories whose nearest
+``AGENTS.md`` names one of them. Project MCP configs are local files: their
+machine-specific paths are kept out of Git through the repository's local
+exclude file. Trust stays a user decision: a project that a harness has not
+trusted yet gets a note naming the step, and the renderer never writes trust.
 
 Usage: mcp-sync [--check] [--env [--check]] [--home PATH] [--registry PATH]
+                [--project PATH [--check]]
   --check          report drift without writing
   --env            read each secret from 1Password and set it in launchd
   --env --check    report which secret env vars launchd is missing
+  --project PATH   render the Project MCP configs for the repository at or
+                    above PATH, from the Profiles on its Profiles: line
 """
 
 from __future__ import annotations
@@ -27,18 +35,46 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_REGISTRY = ROOT / "mcp.json"
-TARGETS = ("claude-code", "opencode", "codex")
+ROOT: Path = Path(__file__).resolve().parents[1]
+DEFAULT_REGISTRY: Path = ROOT / "mcp.json"
+PROFILES_DIR: Path = ROOT / "profiles"
+TARGETS: tuple[str, ...] = ("claude-code", "opencode", "codex")
+JSON_KEYS: dict[str, str] = {"claude-code": "mcpServers", "opencode": "mcp"}
+PROJECT_FILES: dict[str, str] = {"claude-code": ".mcp.json", "opencode": "opencode.json", "codex": ".codex/config.toml"}
+CLAUDE_SETTINGS: str = ".claude/settings.local.json"
 HEADER = re.compile(r"^\[([^\]]+)\]\s*$")
-OP_TIMEOUT = 60
+PROFILE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
+OP_TIMEOUT: int = 60
 
 
 class SyncError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Registry:
+    servers: Mapping
+    retired: Sequence
+    migrated: Mapping = field(default_factory=dict)
+
+    def global_servers(self) -> dict:
+        return {name: spec for name, spec in self.servers.items() if "profiles" not in spec}
+
+    def scoped_servers(self) -> dict:
+        return {name: spec for name, spec in self.servers.items() if "profiles" in spec}
+
+    def matching(self, profiles: Sequence[str]) -> dict:
+        return {
+            name: spec
+            for name, spec in self.scoped_servers().items()
+            if set(spec["profiles"]) & set(profiles)
+        }
 
 
 def toml_str(value: str) -> str:
@@ -63,15 +99,61 @@ def backup_path(path: Path) -> Path:
     return candidate
 
 
-def load_registry(path: Path) -> tuple[dict, list[str]]:
+def validate_profile(name: str, profiles_dir: Path, where: str) -> None:
+    if not PROFILE_NAME.fullmatch(name) or not (profiles_dir / name).is_dir():
+        raise SyncError(f"{where}: unknown Profile {name}; expected a directory under {profiles_dir}")
+
+
+def validate_server(path: Path, name: str, spec: Mapping, profiles_dir: Path, scoped: bool) -> None:
+    if not isinstance(spec, Mapping):
+        raise SyncError(f"{path}: server {name} must be an object")
+    transport = spec.get("transport")
+    if transport not in ("stdio", "http"):
+        raise SyncError(f"{path}: server {name} has unsupported transport {transport!r}")
+    if transport == "stdio" and not isinstance(spec.get("command"), str):
+        raise SyncError(f"{path}: server {name} is missing command")
+    if transport == "http" and not isinstance(spec.get("url"), str):
+        raise SyncError(f"{path}: server {name} is missing url")
+    targets = spec.get("targets")
+    if not isinstance(targets, list) or not targets:
+        raise SyncError(f"{path}: server {name} is missing targets")
+    unknown = sorted(set(targets) - set(TARGETS))
+    if unknown:
+        raise SyncError(f"{path}: server {name} has unknown targets: {', '.join(unknown)}")
+    if "profiles" in spec:
+        if not scoped:
+            raise SyncError(f"{path}: migrated server {name} must not declare profiles")
+        profiles = spec["profiles"]
+        if not isinstance(profiles, list) or not profiles or any(not isinstance(p, str) for p in profiles):
+            raise SyncError(f"{path}: server {name} profiles must be a non-empty list of Profile names")
+        if len(set(profiles)) != len(profiles):
+            raise SyncError(f"{path}: server {name} lists a Profile twice")
+        for profile in profiles:
+            validate_profile(profile, profiles_dir, f"{path}: server {name}")
+    headers = spec.get("headers", {})
+    if not isinstance(headers, dict):
+        raise SyncError(f"{path}: server {name} headers must be an object")
+    for header, value in headers.items():
+        if not isinstance(value, dict):
+            raise SyncError(
+                f"{path}: server {name} header {header} must be an object with env and reference"
+            )
+        if value.get("scheme") not in (None, "Bearer"):
+            raise SyncError(f"{path}: server {name} header {header} has unsupported scheme")
+        if not isinstance(value.get("env"), str) or not value["env"]:
+            raise SyncError(f"{path}: server {name} header {header} is missing env")
+        if value["env"] == "OP_SERVICE_ACCOUNT_TOKEN":
+            raise SyncError(f"{path}: service account token cannot be a registry variable")
+        if not str(value.get("reference", "")).startswith("op://factory/"):
+            raise SyncError(f"{path}: server {name} header {header} needs an op://factory/ reference")
+
+
+def load_registry(path: Path, profiles_dir: Path = PROFILES_DIR) -> Registry:
     try:
-        data = json.loads(path.read_text())
+        text = path.read_text()
     except OSError as error:
         raise SyncError(f"{path}: {error}") from None
-    except ValueError as error:
-        raise SyncError(f"{path}: {error}") from None
-    if not isinstance(data, dict):
-        raise SyncError(f"{path}: expected a JSON object")
+    data = parse_json_object(path, text)
     servers = data.get("servers")
     if not isinstance(servers, dict) or not servers:
         raise SyncError(f"{path}: servers must be a non-empty object")
@@ -82,38 +164,17 @@ def load_registry(path: Path) -> tuple[dict, list[str]]:
     if overlap:
         raise SyncError(f"{path}: retired servers are also managed: {', '.join(overlap)}")
     for name, spec in servers.items():
-        if not isinstance(spec, dict):
-            raise SyncError(f"{path}: server {name} must be an object")
-        transport = spec.get("transport")
-        if transport not in ("stdio", "http"):
-            raise SyncError(f"{path}: server {name} has unsupported transport {transport!r}")
-        if transport == "stdio" and not isinstance(spec.get("command"), str):
-            raise SyncError(f"{path}: server {name} is missing command")
-        if transport == "http" and not isinstance(spec.get("url"), str):
-            raise SyncError(f"{path}: server {name} is missing url")
-        targets = spec.get("targets")
-        if not isinstance(targets, list) or not targets:
-            raise SyncError(f"{path}: server {name} is missing targets")
-        unknown = sorted(set(targets) - set(TARGETS))
-        if unknown:
-            raise SyncError(f"{path}: server {name} has unknown targets: {', '.join(unknown)}")
-        headers = spec.get("headers", {})
-        if not isinstance(headers, dict):
-            raise SyncError(f"{path}: server {name} headers must be an object")
-        for header, value in headers.items():
-            if not isinstance(value, dict):
-                raise SyncError(
-                    f"{path}: server {name} header {header} must be an object with env and reference"
-                )
-            if value.get("scheme") not in (None, "Bearer"):
-                raise SyncError(f"{path}: server {name} header {header} has unsupported scheme")
-            if not isinstance(value.get("env"), str) or not value["env"]:
-                raise SyncError(f"{path}: server {name} header {header} is missing env")
-            if value["env"] == "OP_SERVICE_ACCOUNT_TOKEN":
-                raise SyncError(f"{path}: service account token cannot be a registry variable")
-            if not str(value.get("reference", "")).startswith("op://factory/"):
-                raise SyncError(f"{path}: server {name} header {header} needs an op://factory/ reference")
-    return servers, retired
+        validate_server(path, name, spec, profiles_dir, scoped=True)
+    migrated = data.get("migrated", {})
+    if not isinstance(migrated, dict):
+        raise SyncError(f"{path}: migrated must map server names to their previous global spec")
+    for name, spec in migrated.items():
+        if name in retired:
+            raise SyncError(f"{path}: {name} is both retired and migrated")
+        if name not in servers or "profiles" not in servers[name]:
+            raise SyncError(f"{path}: migrated server {name} must be a Profile-scoped server")
+        validate_server(path, name, spec, profiles_dir, scoped=False)
+    return Registry(servers=servers, retired=retired, migrated=migrated)
 
 
 def secret_references(servers: dict) -> dict[str, str]:
@@ -173,6 +234,10 @@ def opencode_entry(spec: dict, home: Path) -> dict:
     return entry
 
 
+def json_entry(spec: dict, target: str, home: Path) -> dict:
+    return claude_entry(spec, home) if target == "claude-code" else opencode_entry(spec, home)
+
+
 def codex_blocks(servers: dict, home: Path) -> str:
     lines: list[str] = []
     for name, spec in servers.items():
@@ -217,31 +282,26 @@ def strip_codex(text: str, names: set[str]) -> str:
     return "\n".join(kept).rstrip() + "\n" if kept else ""
 
 
-def desired_json(document: dict, key: str, servers: dict, retired: list[str], target: str, home: Path) -> dict:
-    document = copy.deepcopy(document)
-    managed = document.setdefault(key, {})
-    for name in retired:
-        managed.pop(name, None)
-    for name, spec in servers.items():
-        if target in spec["targets"]:
-            managed[name] = claude_entry(spec, home) if target == "claude-code" else opencode_entry(spec, home)
-    return document
+def parse_toml(text: str, path: Path) -> dict:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        raise SyncError(f"{path}: not valid TOML") from None
 
 
-def managed_matches(document: dict, key: str, servers: dict, retired: list[str], target: str, home: Path) -> bool:
-    managed = document.get(key) or {}
-    if any(name in managed for name in retired):
-        return False
-    for name, spec in servers.items():
-        if target not in spec["targets"]:
+def migrated_codex_names(config: dict, registry: Registry, home: Path) -> set[str]:
+    servers = config.get("mcp_servers", {})
+    names = set()
+    for name, spec in registry.migrated.items():
+        if "codex" not in spec["targets"] or not isinstance(servers, dict) or name not in servers:
             continue
-        entry = claude_entry(spec, home) if target == "claude-code" else opencode_entry(spec, home)
-        if managed.get(name) != entry:
-            return False
-    return True
+        rendered = tomllib.loads(codex_blocks({name: spec}, home))["mcp_servers"][name]
+        if servers[name] == rendered:
+            names.add(name)
+    return names
 
 
-def desired_codex(text: str, servers: dict, retired: list[str], home: Path) -> str:
+def desired_codex(text: str, registry: Registry, home: Path) -> str:
     try:
         config = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
@@ -264,26 +324,40 @@ def desired_codex(text: str, servers: dict, retired: list[str], home: Path) -> s
     overrides = policy.get("set", {})
     if not isinstance(overrides, dict):
         raise SyncError("Codex shell environment set must be a table")
-    for env in secret_references(servers):
+    for env in secret_references(registry.servers):
         matches = lambda patterns: any(
             re.fullmatch(re.escape(pattern).replace(r"\*", ".*").replace(r"\?", "."), env, re.IGNORECASE)
             for pattern in patterns
         )
         if policy.get("inherit", "all") != "all" or matches(exclude) or (include and not matches(include)) or env in overrides:
             raise SyncError(f"Codex shell environment policy blocks or overrides {env}; update shell_environment_policy")
-    names = {name for name, spec in servers.items() if "codex" in spec["targets"]} | set(retired)
+    global_servers = registry.global_servers()
+    names = (
+        {name for name, spec in global_servers.items() if "codex" in spec["targets"]}
+        | set(registry.retired)
+        | migrated_codex_names(config, registry, home)
+    )
     body = strip_codex(text, names)
     lines = body.splitlines()
-    policy = next((i for i, line in enumerate(lines) if line.strip() == "[shell_environment_policy]"), None)
-    if policy is None:
+    policy_line = next((i for i, line in enumerate(lines) if line.strip() == "[shell_environment_policy]"), None)
+    if policy_line is None:
         separator = "\n\n" if body.strip() else ""
         body = body.rstrip() + separator + "[shell_environment_policy]\nignore_default_excludes = true\n"
     else:
-        end = next((i for i in range(policy + 1, len(lines)) if HEADER.match(lines[i].strip())), len(lines))
-        lines[policy + 1:end] = [line for line in lines[policy + 1:end] if not re.match(r"\s*ignore_default_excludes\s*=", line)]
-        lines.insert(policy + 1, "ignore_default_excludes = true")
+        end = next((i for i in range(policy_line + 1, len(lines)) if HEADER.match(lines[i].strip())), len(lines))
+        lines[policy_line + 1:end] = [line for line in lines[policy_line + 1:end] if not re.match(r"\s*ignore_default_excludes\s*=", line)]
+        lines.insert(policy_line + 1, "ignore_default_excludes = true")
         body = "\n".join(lines) + "\n"
-    blocks = codex_blocks(servers, home)
+    blocks = codex_blocks(global_servers, home)
+    return (body.rstrip() + "\n\n" if body.strip() else "") + blocks
+
+
+def project_codex(text: str, wanted: Mapping, scoped_names: Set[str], home: Path, path: Path) -> str:
+    parse_toml(text, path)
+    body = strip_codex(text, scoped_names)
+    blocks = codex_blocks(wanted, home)
+    if not blocks:
+        return body
     return (body.rstrip() + "\n\n" if body.strip() else "") + blocks
 
 
@@ -303,6 +377,15 @@ def config_target(path: Path) -> Path:
     if not path.exists():
         raise SyncError(f"{path}: config symlink does not resolve to a file")
     return path.resolve(strict=True)
+
+
+def read_or_default(path: Path, default: str) -> str:
+    if path.exists():
+        try:
+            return path.read_text()
+        except OSError as error:
+            raise SyncError(f"{path}: {error}") from None
+    return default
 
 
 def write(path: Path, text: str, check: bool, changed: list[str]) -> None:
@@ -328,33 +411,220 @@ def write(path: Path, text: str, check: bool, changed: list[str]) -> None:
     os.replace(temporary, resolved)
 
 
-def render(home: Path, servers: dict, retired: list[str], check: bool) -> int:
+def parse_json_object(path: Path, text: str) -> dict:
+    try:
+        document = json.loads(text)
+    except ValueError as error:
+        raise SyncError(f"{path}: {error}") from None
+    if not isinstance(document, dict):
+        raise SyncError(f"{path}: expected a JSON object")
+    return document
+
+
+def read_json_object(path: Path) -> dict:
+    return parse_json_object(path, read_or_default(path, "{}"))
+
+
+def render_json(path: Path, key: str, mutate, check: bool, changed: list[str]) -> None:
+    document = read_json_object(path)
+    if key in document and not isinstance(document[key], dict):
+        raise SyncError(f"{path}: {key} must be an object")
+    desired = mutate(copy.deepcopy(document))
+    if key in desired and not desired[key] and key not in document:
+        del desired[key]
+    if desired == document:
+        return
+    write(path, json.dumps(desired, indent=2, ensure_ascii=False) + "\n", check, changed)
+
+
+def global_json(document: dict, *, key: str, target: str, registry: Registry, home: Path) -> dict:
+    managed = document.setdefault(key, {})
+    for name in registry.retired:
+        managed.pop(name, None)
+    for name, spec in registry.migrated.items():
+        if target in spec["targets"] and managed.get(name) == json_entry(spec, target, home):
+            managed.pop(name)
+    for name, spec in registry.global_servers().items():
+        if target in spec["targets"]:
+            managed[name] = json_entry(spec, target, home)
+    return document
+
+
+def project_json(document: dict, *, key: str, target: str, wanted: Mapping, scoped_names: Set[str], home: Path) -> dict:
+    managed = document.setdefault(key, {})
+    for name in scoped_names:
+        if name not in wanted:
+            managed.pop(name, None)
+    for name, spec in wanted.items():
+        managed[name] = json_entry(spec, target, home)
+    return document
+
+
+def render_claude_settings(path: Path, wanted: Sequence[str], scoped_names: Set[str], check: bool, changed: list[str]) -> None:
+    document = read_json_object(path)
+    enabled = document.get("enabledMcpjsonServers", [])
+    if not isinstance(enabled, list) or any(not isinstance(name, str) for name in enabled):
+        raise SyncError(f"{path}: enabledMcpjsonServers must be a list of server names")
+    kept = [name for name in enabled if name not in scoped_names]
+    desired = copy.deepcopy(document)
+    merged = kept + [name for name in wanted if name not in kept]
+    if merged:
+        desired["enabledMcpjsonServers"] = merged
+    else:
+        desired.pop("enabledMcpjsonServers", None)
+    if desired == document:
+        return
+    write(path, json.dumps(desired, indent=2, ensure_ascii=False) + "\n", check, changed)
+
+
+def claude_trusted(home: Path, project: Path) -> bool:
+    path = config_paths(home)["claude-code"]
+    projects = read_json_object(path).get("projects", {})
+    if not isinstance(projects, dict):
+        raise SyncError(f"{path}: projects must be an object")
+    entry = projects.get(str(project), {})
+    if not isinstance(entry, dict):
+        raise SyncError(f"{path}: projects entry for {project} must be an object")
+    return entry.get("hasTrustDialogAccepted") is True
+
+
+def codex_trusted(home: Path, project: Path) -> bool:
+    path = config_paths(home)["codex"]
+    config = parse_toml(read_or_default(path, ""), path)
+    projects = config.get("projects", {})
+    entry = projects.get(str(project), {}) if isinstance(projects, dict) else {}
+    return isinstance(entry, dict) and entry.get("trust_level") == "trusted"
+
+
+def git_ignores(root: Path, git: str, rel: str) -> bool:
+    result = subprocess.run(
+        [git, "-C", str(root), "check-ignore", "-q", "--", rel],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode not in (0, 1):
+        raise SyncError(f"{root}: git check-ignore failed for {rel}")
+    return result.returncode == 0
+
+
+def git_exclude(root: Path, rels: Sequence[str], check: bool, changed: list[str], notes: list[str]) -> None:
+    if not rels:
+        return
+    git = shutil.which("git") or "/usr/bin/git"
+    located = subprocess.run(
+        [git, "-C", str(root), "rev-parse", "--git-path", "info/exclude"],
+        capture_output=True, text=True, check=False,
+    )
+    if located.returncode != 0:
+        notes.append(f"note: {root} is not a Git repository, so its Project MCP configs are not excluded")
+        return
+    exclude = Path(located.stdout.strip())
+    if not exclude.is_absolute():
+        exclude = root / exclude
+    needed = []
+    for rel in rels:
+        if not git_ignores(root, git, rel):
+            needed.append(f"/{rel}")
+        backup_sample = f"{rel}.backup-sample"
+        if not git_ignores(root, git, backup_sample):
+            needed.append(f"/{rel}.backup-*")
+    current = read_or_default(exclude, "")
+    lines = current.splitlines()
+    missing = [line for line in needed if line not in lines]
+    if not missing:
+        return
+    separator = "" if not current or current.endswith("\n") else "\n"
+    write(exclude, current + separator + "".join(f"{line}\n" for line in missing), check, changed)
+
+
+def find_agents(start: Path) -> Path:
+    for directory in (start, *start.parents):
+        candidate = directory / "AGENTS.md"
+        if candidate.is_file():
+            return candidate
+    raise SyncError(f"{start}: no AGENTS.md in this directory or a parent")
+
+
+def project_profiles(agents: Path) -> list[str]:
+    try:
+        text = agents.read_text()
+    except OSError as error:
+        raise SyncError(f"{agents}: {error}") from None
+    lines: list[str] = []
+    fenced = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if not fenced and line.startswith("Profiles:"):
+            lines.append(line[len("Profiles:"):].strip())
+    if len(lines) != 1:
+        raise SyncError(f"{agents}: needs exactly one Profiles: line, found {len(lines)}")
+    names = list(dict.fromkeys(name for name in re.split(r"[\s,]+", lines[0]) if name))
+    if not names:
+        raise SyncError(f"{agents}: the Profiles: line names no Profile")
+    for name in names:
+        validate_profile(name, PROFILES_DIR, str(agents))
+    return names
+
+
+def render_global(home: Path, registry: Registry, check: bool) -> int:
     changed: list[str] = []
     for target, path in config_paths(home).items():
-        if path.exists():
-            try:
-                text = path.read_text()
-            except OSError as error:
-                raise SyncError(f"{path}: {error}") from None
-        else:
-            text = "" if target == "codex" else "{}"
         if target == "codex":
-            write(path, desired_codex(text, servers, retired, home), check, changed)
+            write(path, desired_codex(read_or_default(path, ""), registry, home), check, changed)
             continue
-        try:
-            document = json.loads(text)
-        except ValueError as error:
-            raise SyncError(f"{path}: {error}") from None
-        if not isinstance(document, dict):
-            raise SyncError(f"{path}: expected a JSON object")
-        key = "mcpServers" if target == "claude-code" else "mcp"
-        if key in document and not isinstance(document[key], dict):
-            raise SyncError(f"{path}: {key} must be an object")
-        document.setdefault(key, {})
-        if managed_matches(document, key, servers, retired, target, home):
-            continue
-        rendered = desired_json(document, key, servers, retired, target, home)
-        write(path, json.dumps(rendered, indent=2, ensure_ascii=False) + "\n", check, changed)
+        mutate = partial(global_json, key=JSON_KEYS[target], target=target, registry=registry, home=home)
+        render_json(path, JSON_KEYS[target], mutate, check, changed)
+    return report(changed, check, [])
+
+
+def render_project(home: Path, registry: Registry, start: Path, check: bool) -> int:
+    agents = find_agents(start)
+    root = agents.parent
+    profiles = project_profiles(agents)
+    changed: list[str] = []
+    notes: list[str] = []
+    wanted = {target: {} for target in TARGETS}
+    for name, spec in registry.matching(profiles).items():
+        for target in spec["targets"]:
+            wanted[target][name] = spec
+    scoped_names = {target: set() for target in TARGETS}
+    for name, spec in registry.scoped_servers().items():
+        for target in spec["targets"]:
+            scoped_names[target].add(name)
+    project_trusted = claude_trusted(home, root.resolve()) if wanted["claude-code"] else True
+    for target in ("claude-code", "opencode"):
+        mutate = partial(project_json, key=JSON_KEYS[target], target=target, wanted=wanted[target], scoped_names=scoped_names[target], home=home)
+        render_json(root / PROJECT_FILES[target], JSON_KEYS[target], mutate, check, changed)
+    codex_path = root / PROJECT_FILES["codex"]
+    codex_text = project_codex(read_or_default(codex_path, ""), wanted["codex"], scoped_names["codex"], home, codex_path)
+    if codex_path.exists() or codex_text:
+        write(codex_path, codex_text, check, changed)
+    render_claude_settings(root / CLAUDE_SETTINGS, list(wanted["claude-code"]), scoped_names["claude-code"], check, changed)
+    rels = []
+    if wanted["claude-code"]:
+        rels += [PROJECT_FILES["claude-code"], CLAUDE_SETTINGS]
+        if not project_trusted:
+            notes.append(
+                f"note: Claude Code starts the Project MCP servers in {root} only after that repository is trusted; "
+                "open it in Claude Code and accept the trust prompt"
+            )
+    if wanted["opencode"]:
+        rels.append(PROJECT_FILES["opencode"])
+    if wanted["codex"]:
+        rels.append(PROJECT_FILES["codex"])
+        if not codex_trusted(home, root.resolve()):
+            notes.append(
+                f"note: Codex loads {root} only after it is trusted; add [projects.\"{root.resolve()}\"] "
+                f"with trust_level = \"trusted\" to {config_paths(home)['codex']}"
+            )
+    git_exclude(root, rels, check, changed, notes)
+    return report(changed, check, notes)
+
+
+def report(changed: list[str], check: bool, notes: list[str]) -> int:
+    for note in notes:
+        print(note)
     if check:
         if changed:
             print("drift:")
@@ -464,22 +734,25 @@ def check_env(references: dict[str, str]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="report drift without writing")
     parser.add_argument("--env", action="store_true", help="set the secret env vars in launchd")
     parser.add_argument("--check-references", action="store_true", help="check service account access to registry secrets")
+    parser.add_argument("--project", type=Path, help="render the Project MCP configs for the repository at or above PATH")
     parser.add_argument("--home", type=Path, default=Path.home(), help="home directory to render into")
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY, help="registry to read")
     args = parser.parse_args(argv)
+    if args.project is not None and (args.env or args.check_references):
+        parser.error("--project cannot be combined with --env or --check-references")
     home = args.home.expanduser().resolve()
     try:
-        servers, retired = load_registry(args.registry)
+        registry = load_registry(args.registry)
         if args.check_references:
-            read_references(secret_references(servers))
+            read_references(secret_references(registry.servers))
             print("mcp-sync: registry references are readable")
             return 0
         if args.env:
-            references = secret_references(servers)
+            references = secret_references(registry.servers)
             if not references:
                 print("mcp-sync: the registry has no secret references; nothing to set")
                 return 0
@@ -488,7 +761,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 set_env(references)
             return 0
-        return render(home, servers, retired, args.check)
+        if args.project is not None:
+            return render_project(home, registry, args.project.expanduser().resolve(), args.check)
+        return render_global(home, registry, args.check)
     except SyncError as error:
         print(f"mcp-sync: {error}", file=sys.stderr)
         return 1

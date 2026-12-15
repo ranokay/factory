@@ -127,6 +127,45 @@ backup_count() {
 	find "$home" -name '*.backup-*' -type f | wc -l | tr -d ' '
 }
 
+assert_py() {
+	message=$1
+	script=$2
+	shift 2
+	run_python -c "$script" "$@"
+	[ "$code" -eq 0 ] || fail "$message: $output"
+}
+
+run_project() {
+	run_command uv run --offline --no-project --no-config --python "$(mise which python)" python "$root/scripts/mcp-sync.py" --home "$home" --project "$project" "$@"
+}
+
+setup_project() {
+	project=$case_dir/repo
+	mkdir -p "$project"
+	git -C "$project" init -q
+	printf '# repo\n\nProfiles: %s\n' "$1" >"$project/AGENTS.md"
+	git -C "$project" add AGENTS.md
+	git -C "$project" -c user.name=fixture -c user.email=fixture@invalid commit -q -m fixture
+	project=$(CDPATH='' cd "$project" && pwd -P)
+}
+
+project_backups() {
+	find "$project" -name '*.backup-*' -type f | wc -l | tr -d ' '
+}
+
+write_registry() {
+	registry=$case_dir/registry.json
+	printf '%s\n' "$1" >"$registry"
+}
+
+exclude_file() {
+	exclude=$(git -C "$project" rev-parse --git-path info/exclude)
+	case $exclude in
+	/*) ;;
+	*) exclude=$project/$exclude ;;
+	esac
+}
+
 case_fresh() {
 	setup_case fresh
 	make_stubs
@@ -141,9 +180,13 @@ case_fresh() {
 	grep -q '^bearer_token_env_var = "CONTEXT7_API_KEY"$' "$home/.codex/config.toml" || fail "Codex has no bearer token env var"
 	grep -q '^ignore_default_excludes = true$' "$home/.codex/config.toml" || fail "Codex excludes registry secrets from shells"
 	if grep -q OP_SERVICE_ACCOUNT_TOKEN "$home/.codex/config.toml"; then fail "service token leaked into config"; fi
-	[ "$(json_value "$home/.claude.json" mcpServers.cua-driver.command)" = "$home/.local/bin/cua-driver" ] || fail "the Claude cua-driver command is not expanded"
-	[ "$(json_value "$home/.config/opencode/opencode.json" 'mcp.cua-driver.type')" = local ] || fail "OpenCode has no cua-driver server"
-	grep -q '^command = "'"$home"'/.local/bin/cua-driver"$' "$home/.codex/config.toml" || fail "Codex has no expanded cua-driver command"
+	assert_py "a global render wrote a Profile-scoped server" '
+import json,sys,tomllib
+home=sys.argv[1]
+assert "cua-driver" not in json.load(open(home+"/.claude.json"))["mcpServers"]
+assert "cua-driver" not in json.load(open(home+"/.config/opencode/opencode.json"))["mcp"]
+assert "cua-driver" not in tomllib.load(open(home+"/.codex/config.toml","rb"))["mcp_servers"]
+' "$home"
 	backups=$(backup_count)
 	run_sync
 	[ "$code" -eq 0 ] || fail "second render failed: $output"
@@ -176,24 +219,33 @@ case_drift() {
 case_retired() {
 	setup_case retired
 	make_stubs
-	write_config claude '{"mcpServers":{"caveman":{"type":"stdio","command":"x","args":[],"env":{}},"cua":{"type":"stdio","command":"cua","args":["mcp"],"env":{}}}}'
-	write_config opencode '{"mcp":{"caveman":{"type":"local","command":["x"],"enabled":true},"cua":{"type":"local","command":["cua","mcp"],"enabled":true}}}'
+	write_config claude '{"mcpServers":{"caveman":{"type":"stdio","command":"x","args":[],"env":{}},"cua":{"type":"stdio","command":"cua","args":["mcp"],"env":{}},"rea":{"type":"stdio","command":"rea","args":[],"env":{}},"keep":{"type":"stdio","command":"keep","args":[],"env":{}}}}'
+	write_config opencode '{"mcp":{"caveman":{"type":"local","command":["x"],"enabled":true},"cua":{"type":"local","command":["cua","mcp"],"enabled":true},"rea":{"type":"local","command":["rea"],"enabled":true},"keep":{"type":"local","command":["keep"],"enabled":true}}}'
 	write_config codex '[mcp_servers.caveman]
 command = "x"
 
 [mcp_servers.cua]
 command = "cua"
 args = ["mcp"]
+
+[mcp_servers.rea]
+command = "rea"
+
+[mcp_servers.keep]
+command = "keep"
 '
 	run_sync
 	[ "$code" -eq 0 ] || fail "render failed: $output"
-	run_python -c 'import json,sys; docs=((json.load(open(sys.argv[1])),"mcpServers"),(json.load(open(sys.argv[2])),"mcp")); assert all("caveman" not in d[k] and "cua" in d[k] for d,k in docs)' "$home/.claude.json" "$home/.config/opencode/opencode.json"
-	[ "$code" -eq 0 ] || fail "a retired server or an unmanaged server is wrong in JSON: $output"
-	grep -q '^\[mcp_servers.caveman\]$' "$home/.codex/config.toml" && fail "Codex kept the retired caveman server"
-	grep -q '^\[mcp_servers.cua\]$' "$home/.codex/config.toml" || fail "Codex dropped the unmanaged cua server"
+	assert_py "a retired server survived or an unmanaged one was dropped" '
+import json,sys,tomllib
+home=sys.argv[1]
+for servers in (json.load(open(home+"/.claude.json"))["mcpServers"], json.load(open(home+"/.config/opencode/opencode.json"))["mcp"], tomllib.load(open(home+"/.codex/config.toml","rb"))["mcp_servers"]):
+	assert not {"caveman","cua","rea"} & set(servers), servers
+	assert "keep" in servers, servers
+' "$home"
 	run_sync --check
 	[ "$code" -eq 0 ] || fail "the check reported drift after removing a retired server: $output"
-	printf 'ok: a retired server is removed and an unmanaged one survives\n'
+	printf 'ok: retired servers are removed and an unmanaged one survives\n'
 }
 
 case_absent() {
@@ -220,11 +272,11 @@ case_absent() {
 	[ "$(json_value "$home/.config/opencode/opencode.json" 'mcp.context7.headers.Authorization')" = 'Bearer {env:CONTEXT7_API_KEY}' ] || fail "the created OpenCode header is not its env reference"
 	grep -q '^\[mcp_servers.context7\]$' "$home/.codex/config.toml" || fail "the created Codex config has no context7 table"
 	grep -q '^bearer_token_env_var = "CONTEXT7_API_KEY"$' "$home/.codex/config.toml" || fail "the created Codex config has no bearer token env var"
-	run_python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert list(d)==["mcpServers"] and sorted(d["mcpServers"])==["context7","cua-driver"], d' "$home/.claude.json"
+	run_python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert list(d)==["mcpServers"] and sorted(d["mcpServers"])==["context7"], d' "$home/.claude.json"
 	[ "$code" -eq 0 ] || fail "the created Claude config is not minimal: $output"
-	run_python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert list(d)==["mcp"] and sorted(d["mcp"])==["context7","cua-driver"], d' "$home/.config/opencode/opencode.json"
+	run_python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert list(d)==["mcp"] and sorted(d["mcp"])==["context7"], d' "$home/.config/opencode/opencode.json"
 	[ "$code" -eq 0 ] || fail "the created OpenCode config is not minimal: $output"
-	run_python -c 'import sys,tomllib; c=tomllib.load(open(sys.argv[1],"rb")); assert sorted(c["mcp_servers"])==["context7","cua-driver"] and c["shell_environment_policy"]["ignore_default_excludes"] is True, c' "$home/.codex/config.toml"
+	run_python -c 'import sys,tomllib; c=tomllib.load(open(sys.argv[1],"rb")); assert sorted(c["mcp_servers"])==["context7"] and c["shell_environment_policy"]["ignore_default_excludes"] is True, c' "$home/.codex/config.toml"
 	[ "$code" -eq 0 ] || fail "the created Codex config does not parse or is not minimal: $output"
 	run_python -c 'import sys; assert open(sys.argv[1]).read().startswith("[shell_environment_policy]\n")' "$home/.codex/config.toml"
 	[ "$code" -eq 0 ] || fail "the created Codex config starts with a blank line: $output"
@@ -276,14 +328,14 @@ case_symlink() {
 case_preserve() {
 	setup_case preserve
 	make_stubs
-	write_config claude '{"numStartups":7,"mcpServers":{"cua":{"type":"stdio","command":"cua","args":["mcp"],"env":{}}}}'
-	write_config opencode '{"theme":"dark","mcp":{"cua":{"type":"local","command":["cua","mcp"],"enabled":true}}}'
+	write_config claude '{"numStartups":7,"mcpServers":{"keep":{"type":"stdio","command":"keep","args":[],"env":{}}}}'
+	write_config opencode '{"theme":"dark","mcp":{"keep":{"type":"local","command":["keep"],"enabled":true}}}'
 	run_sync
 	[ "$code" -eq 0 ] || fail "render failed: $output"
 	[ "$(json_value "$home/.claude.json" numStartups)" = 7 ] || fail "the render dropped an unmanaged Claude key"
 	[ "$(json_value "$home/.config/opencode/opencode.json" theme)" = dark ] || fail "the render dropped an unmanaged OpenCode key"
-	[ "$(json_value "$home/.claude.json" mcpServers.cua.command)" = cua ] || fail "the render dropped an unmanaged Claude server"
-	[ "$(json_value "$home/.config/opencode/opencode.json" 'mcp.cua.command.0')" = cua ] || fail "the render dropped an unmanaged OpenCode server"
+	[ "$(json_value "$home/.claude.json" mcpServers.keep.command)" = keep ] || fail "the render dropped an unmanaged Claude server"
+	[ "$(json_value "$home/.config/opencode/opencode.json" 'mcp.keep.command.0')" = keep ] || fail "the render dropped an unmanaged OpenCode server"
 	run_python -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["numStartups"]=99; open(p,"w").write(json.dumps(d,indent=2)+"\n")' "$home/.claude.json"
 	[ "$code" -eq 0 ] || fail "cannot churn an unrelated key: $output"
 	run_sync --check
@@ -517,6 +569,399 @@ case_malformed() {
 	printf 'ok: malformed configs and registries are named errors, not tracebacks\n'
 }
 
+case_migrate_match() {
+	setup_case migrate-match
+	make_stubs
+	write_config claude "{\"mcpServers\":{\"cua-driver\":{\"type\":\"stdio\",\"command\":\"$home/.local/bin/cua-driver\",\"args\":[\"mcp\"],\"env\":{}}}}"
+	write_config opencode "{\"mcp\":{\"cua-driver\":{\"type\":\"local\",\"command\":[\"$home/.local/bin/cua-driver\",\"mcp\"],\"enabled\":true}}}"
+	write_config codex "[mcp_servers.cua-driver]
+command = \"$home/.local/bin/cua-driver\"
+args = [\"mcp\"]
+"
+	run_sync
+	[ "$code" -eq 0 ] || fail "render failed: $output"
+	assert_py "the Factory's previous global cua-driver entry survived the migration" '
+import json,sys,tomllib
+home=sys.argv[1]
+assert "cua-driver" not in json.load(open(home+"/.claude.json"))["mcpServers"]
+assert "cua-driver" not in json.load(open(home+"/.config/opencode/opencode.json"))["mcp"]
+codex=tomllib.load(open(home+"/.codex/config.toml","rb"))["mcp_servers"]
+assert "cua-driver" not in codex and sorted(codex)==["context7"], codex
+' "$home"
+	run_sync --check
+	[ "$code" -eq 0 ] || fail "the check reported drift after the migration: $output"
+	printf 'ok: the migrated global cua-driver entry is removed in each harness form\n'
+}
+
+case_migrate_foreign() {
+	setup_case migrate-foreign
+	make_stubs
+	write_config claude '{"mcpServers":{"cua-driver":{"type":"stdio","command":"/opt/cua-driver/bin/cua-driver","args":["mcp"],"env":{}}}}'
+	write_config opencode '{"mcp":{"cua-driver":{"type":"local","command":["/opt/cua-driver/bin/cua-driver","mcp"],"enabled":true}}}'
+	write_config codex '[mcp_servers.cua-driver]
+command = "/opt/cua-driver/bin/cua-driver"
+args = ["mcp"]
+'
+	run_sync
+	[ "$code" -eq 0 ] || fail "render failed: $output"
+	assert_py "a foreign cua-driver entry was removed by the migration" '
+import json,sys,tomllib
+home=sys.argv[1]
+assert json.load(open(home+"/.claude.json"))["mcpServers"]["cua-driver"]["command"]=="/opt/cua-driver/bin/cua-driver"
+assert json.load(open(home+"/.config/opencode/opencode.json"))["mcp"]["cua-driver"]["command"][0]=="/opt/cua-driver/bin/cua-driver"
+assert tomllib.load(open(home+"/.codex/config.toml","rb"))["mcp_servers"]["cua-driver"]["command"]=="/opt/cua-driver/bin/cua-driver"
+' "$home"
+	run_sync --check
+	[ "$code" -eq 0 ] || fail "a foreign entry is reported as drift: $output"
+	printf 'ok: a foreign cua-driver entry is not matched by the migration\n'
+}
+
+case_scope_invalid() {
+	setup_case scope-invalid
+	make_stubs
+	write_registry '{"servers":{"a":{"transport":"http","url":"https://example.invalid/mcp","targets":["codex"],"profiles":["nope"]}}}'
+	run_sync --check --registry "$registry"
+	[ "$code" -ne 0 ] || fail "an unknown Profile passed"
+	expect_contains "$output" "unknown Profile nope"
+	write_registry '{"servers":{"a":{"transport":"http","url":"https://example.invalid/mcp","targets":["codex"],"profiles":[]}}}'
+	run_sync --check --registry "$registry"
+	[ "$code" -ne 0 ] || fail "an empty profiles list passed"
+	expect_contains "$output" "profiles must be a non-empty list"
+	write_registry '{"servers":{"a":{"transport":"http","url":"https://example.invalid/mcp","targets":["codex"],"profiles":["apple","apple"]}}}'
+	run_sync --check --registry "$registry"
+	[ "$code" -ne 0 ] || fail "a duplicate Profile passed"
+	expect_contains "$output" "lists a Profile twice"
+	write_registry '{"servers":{"a":{"transport":"http","url":"https://example.invalid/mcp","targets":["codex"],"profiles":["../profiles"]}}}'
+	run_sync --check --registry "$registry"
+	[ "$code" -ne 0 ] || fail "a path-like Profile passed"
+	expect_contains "$output" "unknown Profile ../profiles"
+	write_registry '{"servers":{"a":{"transport":"stdio","command":"x","targets":["codex"]}},"migrated":{"a":{"transport":"stdio","command":"x","targets":["codex"]}}}'
+	run_sync --check --registry "$registry"
+	[ "$code" -ne 0 ] || fail "a migration of a global server passed"
+	expect_contains "$output" "must be a Profile-scoped server"
+	write_registry '{"servers":{"b":{"transport":"stdio","command":"x","targets":["codex"],"profiles":["apple"]}},"retired":["a"],"migrated":{"a":{"transport":"stdio","command":"x","targets":["codex"]}}}'
+	run_sync --check --registry "$registry"
+	[ "$code" -ne 0 ] || fail "a server both retired and migrated passed"
+	expect_contains "$output" "both retired and migrated"
+	expect_not_contains "$output" "Traceback"
+	printf 'ok: ambiguous or unknown scopes are named errors\n'
+}
+
+case_project_apple() {
+	setup_case project-apple
+	make_stubs
+	write_config claude '{"numStartups":7}'
+	cp "$home/.claude.json" "$case_dir/claude-before.json"
+	setup_project apple
+	run_project
+	[ "$code" -eq 0 ] || fail "the project render failed: $output"
+	expect_contains "$output" 'note: Codex loads'
+	expect_contains "$output" 'note: Claude Code starts the Project MCP servers'
+	cmp -s "$home/.claude.json" "$case_dir/claude-before.json" || fail "a project render changed the user Claude config"
+	assert_py "the apple project configs do not hold only cua-driver" '
+import json,sys,tomllib
+root,home=sys.argv[1],sys.argv[2]
+claude=json.load(open(root+"/.mcp.json"))["mcpServers"]
+assert claude=={"cua-driver":{"type":"stdio","command":home+"/.local/bin/cua-driver","args":["mcp"],"env":{}}}, claude
+opencode=json.load(open(root+"/opencode.json"))["mcp"]
+assert opencode=={"cua-driver":{"type":"local","command":[home+"/.local/bin/cua-driver","mcp"],"enabled":True}}, opencode
+codex=tomllib.load(open(root+"/.codex/config.toml","rb"))["mcp_servers"]
+assert codex=={"cua-driver":{"command":home+"/.local/bin/cua-driver","args":["mcp"]}}, codex
+settings=json.load(open(root+"/.claude/settings.local.json"))
+assert settings=={"enabledMcpjsonServers":["cua-driver"]}, settings
+user=json.load(open(home+"/.claude.json"))
+assert "projects" not in user and "cua-driver" not in user.get("mcpServers",{}), user
+' "$project" "$home"
+	[ "$code" -eq 0 ] || fail "$output"
+	exclude_file
+	for rel in /.mcp.json /opencode.json /.codex/config.toml /.claude/settings.local.json; do
+		grep -qxF "$rel" "$exclude" || fail "the local exclude file has no $rel: $exclude"
+	done
+	status=$(git -C "$project" status --porcelain --untracked-files=all)
+	expect_not_contains "$status" ".mcp.json"
+	expect_not_contains "$status" "opencode.json"
+	expect_not_contains "$status" ".codex"
+	expect_not_contains "$status" ".claude"
+	[ ! -e "$project/.gitignore" ] || fail "the render created a tracked .gitignore"
+	backups=$(project_backups)
+	run_project
+	[ "$code" -eq 0 ] || fail "second project render failed: $output"
+	expect_contains "$output" "in sync"
+	[ "$(project_backups)" = "$backups" ] || fail "an unchanged project render wrote a backup"
+	cmp -s "$home/.claude.json" "$case_dir/claude-before.json" || fail "a second project render changed the user Claude config"
+	run_project --check
+	[ "$code" -eq 0 ] || fail "the project check reports drift after a render: $output"
+	expect_contains "$output" 'note: Codex loads'
+	printf '[projects."%s"]\ntrust_level = "trusted"\n' "$project" >"$home/.codex/config.toml"
+	run_project --check
+	[ "$code" -eq 0 ] || fail "a trusted Codex project reports drift: $output"
+	expect_not_contains "$output" 'note: Codex loads'
+	printf '{"numStartups":7,"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$project" >"$home/.claude.json"
+	run_project --check
+	[ "$code" -eq 0 ] || fail "a trusted Claude project reports drift: $output"
+	expect_not_contains "$output" 'note: Claude Code starts'
+	printf '{"projects":[]}\n' >"$home/.claude.json"
+	run_project --check
+	[ "$code" -ne 0 ] || fail "a malformed projects value passed the trust check"
+	expect_contains "$output" "projects must be an object"
+	expect_not_contains "$output" "Traceback"
+	printf '{"projects":{"%s":"x"}}\n' "$project" >"$home/.claude.json"
+	cp "$home/.claude.json" "$case_dir/malformed-claude.json"
+	rm -f "$project/.mcp.json" "$project/opencode.json" "$project/.codex/config.toml" "$project/.claude/settings.local.json"
+	run_project
+	[ "$code" -ne 0 ] || fail "a malformed project entry passed the trust check"
+	expect_contains "$output" "projects entry for $project must be an object"
+	expect_not_contains "$output" "Traceback"
+	for rel in .mcp.json opencode.json .codex/config.toml .claude/settings.local.json; do
+		[ ! -e "$project/$rel" ] || fail "a failed render wrote $rel before the trust read"
+	done
+	cmp -s "$home/.claude.json" "$case_dir/malformed-claude.json" || fail "a failed render changed the user Claude config"
+	printf 'ok: an apple project gets cua-driver in every native config, approved and excluded; trust is reported, never written\n'
+}
+
+case_project_universal() {
+	setup_case project-universal
+	make_stubs
+	setup_project universal
+	run_project --check
+	[ "$code" -eq 0 ] || fail "a universal project is out of sync: $output"
+	run_project
+	[ "$code" -eq 0 ] || fail "the universal render failed: $output"
+	for rel in .mcp.json opencode.json .codex/config.toml .claude/settings.local.json; do
+		[ ! -e "$project/$rel" ] || fail "a universal project got $rel"
+	done
+	assert_py "a universal project was trusted or given a scoped server" '
+import json,os,sys
+root,home=sys.argv[1],sys.argv[2]
+user=json.load(open(home+"/.claude.json")) if os.path.exists(home+"/.claude.json") else {}
+assert root not in user.get("projects",{}), user
+' "$project" "$home"
+	[ "$code" -eq 0 ] || fail "$output"
+	setup_project apple
+	run_project
+	[ "$code" -eq 0 ] || fail "the apple render failed: $output"
+	printf '# repo\n\nProfiles: universal\n' >"$project/AGENTS.md"
+	run_project
+	[ "$code" -eq 0 ] || fail "the render after leaving apple failed: $output"
+	assert_py "leaving the apple Profile kept its scoped server" '
+import json,sys
+root=sys.argv[1]
+assert "cua-driver" not in json.load(open(root+"/.mcp.json"))["mcpServers"]
+assert "enabledMcpjsonServers" not in json.load(open(root+"/.claude/settings.local.json"))
+' "$project"
+	printf 'ok: a universal project gets no scoped server and leaving apple removes it\n'
+}
+
+case_project_drift() {
+	setup_case project-drift
+	make_stubs
+	setup_project apple
+	run_project
+	[ "$code" -eq 0 ] || fail "the render failed: $output"
+	printf '{}\n' >"$project/.claude/settings.local.json"
+	run_project --check
+	[ "$code" -ne 0 ] || fail "the check passed with the approval state removed"
+	expect_contains "$output" "$project/.claude/settings.local.json"
+	run_project
+	[ "$code" -eq 0 ] || fail "the render did not repair the approval state: $output"
+	[ -n "$(find "$project" -name '*.backup-*' -type f | head -n 1)" ] || fail "the repair wrote no backup to test against"
+	status=$(git -C "$project" status --porcelain --untracked-files=all)
+	[ -z "$status" ] || fail "a repair left the git status dirty: $status"
+	run_project --check
+	[ "$code" -eq 0 ] || fail "the check still reports drift: $output"
+	exclude_file
+	grep -vxF /.mcp.json "$exclude" >"$exclude.tmp" && mv "$exclude.tmp" "$exclude"
+	run_project --check
+	[ "$code" -ne 0 ] || fail "the check passed with a missing exclude line"
+	expect_contains "$output" "$exclude"
+	run_project
+	[ "$code" -eq 0 ] || fail "the render did not restore the exclude line: $output"
+	grep -qxF /.mcp.json "$exclude" || fail "the exclude line was not restored"
+	grep -vxF '/.mcp.json.backup-*' "$exclude" >"$exclude.tmp" && mv "$exclude.tmp" "$exclude"
+	run_project --check
+	[ "$code" -ne 0 ] || fail "the check passed with a missing backup exclude line"
+	expect_contains "$output" "$exclude"
+	run_project
+	[ "$code" -eq 0 ] || fail "the render did not restore the backup exclude line: $output"
+	printf 'ok: the project check reports a missing approval or exclude and the render repairs it\n'
+}
+
+case_project_exclude() {
+	setup_case project-exclude
+	make_stubs
+	setup_project apple
+	printf 'opencode.json\n' >"$project/.gitignore"
+	printf 'opencode.json\n' >"$case_dir/expected-gitignore"
+	run_project
+	[ "$code" -eq 0 ] || fail "the render failed: $output"
+	exclude_file
+	if grep -qxF /opencode.json "$exclude"; then fail "an already ignored path was added to the exclude file"; fi
+	grep -qxF /.mcp.json "$exclude" || fail "an unignored path was not excluded"
+	grep -qxF '/opencode.json.backup-*' "$exclude" || fail "the backup of an already ignored config was not excluded"
+	printf '{}\n' >"$project/opencode.json.backup-test"
+	printf '{}\n' >"$project/.mcp.json.backup-test"
+	git -C "$project" check-ignore -q opencode.json.backup-test || fail "Git does not ignore a real backup of an ignored config"
+	git -C "$project" check-ignore -q .mcp.json.backup-test || fail "Git does not ignore a real backup of an excluded config"
+	cmp -s "$project/.gitignore" "$case_dir/expected-gitignore" || fail "the render edited the tracked .gitignore"
+	plain=$case_dir/plain
+	mkdir -p "$plain"
+	printf 'Profiles: apple\n' >"$plain/AGENTS.md"
+	plain=$(CDPATH='' cd "$plain" && pwd -P)
+	project=$plain
+	run_project
+	[ "$code" -eq 0 ] || fail "a non-Git project failed to render: $output"
+	expect_contains "$output" "is not a Git repository"
+	[ -f "$plain/.mcp.json" ] || fail "a non-Git project got no .mcp.json"
+	printf 'ok: the Project MCP configs are excluded locally, never edited in a tracked .gitignore\n'
+}
+
+case_project_no_profiles() {
+	setup_case project-no-profiles
+	make_stubs
+	setup_project apple
+	project=$case_dir/bare
+	mkdir -p "$project"
+	run_project
+	[ "$code" -ne 0 ] || fail "a project with no AGENTS.md rendered"
+	expect_contains "$output" "no AGENTS.md"
+	printf '# repo\n' >"$project/AGENTS.md"
+	run_project
+	[ "$code" -ne 0 ] || fail "a project with no Profiles line rendered"
+	expect_contains "$output" "found 0"
+	printf '%s\n' "\`\`\`md" "Profiles: apple" "\`\`\`" >"$project/AGENTS.md"
+	run_project
+	[ "$code" -ne 0 ] || fail "a fenced example counted as the Profiles line"
+	expect_contains "$output" "found 0"
+	printf 'Profiles: apple\nProfiles: universal\n' >"$project/AGENTS.md"
+	run_project
+	[ "$code" -ne 0 ] || fail "two Profiles lines rendered"
+	expect_contains "$output" "found 2"
+	printf 'Profiles: nope\n' >"$project/AGENTS.md"
+	run_project
+	[ "$code" -ne 0 ] || fail "an unknown Profile rendered"
+	expect_contains "$output" "unknown Profile nope"
+	expect_not_contains "$output" "Traceback"
+	printf 'ok: a project without one clear Profiles line or a known Profile is a named error\n'
+}
+
+case_project_unmanaged() {
+	setup_case project-unmanaged
+	make_stubs
+	setup_project apple
+	mkdir -p "$project/.codex" "$project/.claude"
+	printf '{"mcpServers":{"keep":{"type":"stdio","command":"keep","args":[],"env":{}}}}\n' >"$project/.mcp.json"
+	printf '{"theme":"dark","mcp":{"keep":{"type":"local","command":["keep"],"enabled":true}}}\n' >"$project/opencode.json"
+	printf '[mcp_servers.keep]\ncommand = "keep"\n' >"$project/.codex/config.toml"
+	printf '{"permissions":{"allow":["Bash(ls)"]},"enabledMcpjsonServers":["keep"]}\n' >"$project/.claude/settings.local.json"
+	run_project
+	[ "$code" -eq 0 ] || fail "the render failed: $output"
+	assert_py "a project render dropped an unmanaged entry or setting" '
+import json,sys,tomllib
+root=sys.argv[1]
+assert json.load(open(root+"/.mcp.json"))["mcpServers"]["keep"]["command"]=="keep"
+doc=json.load(open(root+"/opencode.json"))
+assert doc["theme"]=="dark" and doc["mcp"]["keep"]["command"]==["keep"] and "cua-driver" in doc["mcp"]
+assert tomllib.load(open(root+"/.codex/config.toml","rb"))["mcp_servers"]["keep"]["command"]=="keep"
+settings=json.load(open(root+"/.claude/settings.local.json"))
+assert settings["permissions"]=={"allow":["Bash(ls)"]}, settings
+assert settings["enabledMcpjsonServers"]==["keep","cua-driver"], settings
+' "$project"
+	run_project --check
+	[ "$code" -eq 0 ] || fail "unmanaged entries are reported as drift: $output"
+	printf 'ok: unmanaged project entries and settings survive the render\n'
+}
+
+case_project_secret() {
+	setup_case project-secret
+	make_stubs
+	setup_project apple
+	write_registry '{"servers":{"apple-api":{"transport":"http","url":"https://example.invalid/mcp","headers":{"Authorization":{"scheme":"Bearer","env":"APPLE_API_TOKEN","reference":"op://factory/Apple API/credential"}},"targets":["claude-code","opencode","codex"],"profiles":["apple"]}}}'
+	run_project --registry "$registry"
+	[ "$code" -eq 0 ] || fail "the render failed: $output"
+	assert_py "a project secret header is not its harness env syntax" '
+import json,sys,tomllib
+root=sys.argv[1]
+assert json.load(open(root+"/.mcp.json"))["mcpServers"]["apple-api"]["headers"]["Authorization"]=="Bearer "+chr(36)+"{APPLE_API_TOKEN}"
+assert json.load(open(root+"/opencode.json"))["mcp"]["apple-api"]["headers"]["Authorization"]=="Bearer {env:APPLE_API_TOKEN}"
+assert tomllib.load(open(root+"/.codex/config.toml","rb"))["mcp_servers"]["apple-api"]["bearer_token_env_var"]=="APPLE_API_TOKEN"
+' "$project"
+	[ "$code" -eq 0 ] || fail "$output"
+	if grep -rq 'op://\|dummy-value' "$project" --include='*.json' --include='*.toml'; then fail "a project config holds a registry reference or secret"; fi
+	printf 'ok: a project secret header uses each harness env syntax and holds no value\n'
+}
+
+case_project_installed() {
+	setup_case project-installed
+	make_stubs
+	setup_project apple
+	ln -s "$root" "$case_dir/installed-factory"
+	run_command uv run --offline --no-project --no-config --python "$(mise which python)" python "$case_dir/installed-factory/scripts/mcp-sync.py" --home "$home" --project "$project"
+	[ "$code" -eq 0 ] || fail "the installed copy could not render the apple project: $output"
+	assert_py "the installed copy did not resolve the apple Profile" '
+import json,sys
+assert "cua-driver" in json.load(open(sys.argv[1]+"/.mcp.json"))["mcpServers"]
+' "$project"
+	printf 'ok: the installed copy resolves Profiles from its own profiles directory\n'
+}
+
+write_consumer_mise() {
+	printf '[task_config]\nincludes = ["%s/profiles/universal/tasks.toml"]\n' "$root" >"$1/mise.toml"
+}
+
+case_project_task() {
+	setup_case project-task
+	make_stubs
+	setup_project apple
+	write_consumer_mise "$project"
+	run_command sh -c "cd \"$project\" && MISE_TRUSTED_CONFIG_PATHS=\"$project\" FACTORY_CHECKOUT=\"$root\" mise run mcp:project"
+	[ "$code" -eq 0 ] || fail "mise run mcp:project failed: $output"
+	assert_py "mise run mcp:project did not render the apple project configs" '
+import json,sys
+root=sys.argv[1]
+command=json.load(open(root+"/.mcp.json"))["mcpServers"]["cua-driver"]["command"]
+assert command.endswith("/.local/bin/cua-driver"), command
+assert json.load(open(root+"/.claude/settings.local.json"))["enabledMcpjsonServers"]==["cua-driver"]
+' "$project"
+	[ "$code" -eq 0 ] || fail "$output"
+	fake_bin=$case_dir/fake-python-bin
+	mkdir -p "$fake_bin"
+	printf '#!/bin/sh\nprintf ran >>"%s/bare-python3-ran"\nexit 99\n' "$case_dir" >"$fake_bin/python3"
+	chmod +x "$fake_bin/python3"
+	rm -f "$project/.mcp.json" "$project/opencode.json" "$project/.codex/config.toml" "$project/.claude/settings.local.json"
+	run_command sh -c "cd \"$project\" && PATH=\"$fake_bin:\$PATH\" MISE_TRUSTED_CONFIG_PATHS=\"$project\" FACTORY_CHECKOUT=\"$root\" mise run mcp:project"
+	[ "$code" -eq 0 ] || fail "the mcp:project task failed with a bare python3 first on PATH: $output"
+	[ ! -e "$case_dir/bare-python3-ran" ] || fail "the mcp:project task probed a bare python3"
+	[ -f "$project/.mcp.json" ] || fail "the task did not render with a bare python3 first on PATH"
+	printf 'ok: mise run mcp:project resolves the Factory Python and renders the project configs\n'
+}
+
+case_project_task_no_toolchain() {
+	setup_case project-task-no-toolchain
+	make_stubs
+	setup_project apple
+	bad_factory=$case_dir/bad-factory
+	mkdir -p "$bad_factory/scripts"
+	cp "$root/scripts/mcp-sync.py" "$bad_factory/scripts/mcp-sync.py"
+	printf '[tools]\npython = "9.9.9"\n' >"$bad_factory/mise.toml"
+	write_consumer_mise "$project"
+	run_command sh -c "cd \"$project\" && MISE_TRUSTED_CONFIG_PATHS=\"$project\" FACTORY_CHECKOUT=\"$bad_factory\" mise run mcp:project"
+	[ "$code" -ne 0 ] || fail "mise run mcp:project rendered without the Factory's pinned Python"
+	expect_contains "$output" "has no pinned Python"
+	[ ! -e "$project/.mcp.json" ] || fail "the task wrote project configs without its toolchain"
+	printf 'ok: a Factory checkout without its pinned Python fails with a named error\n'
+}
+
+case_missing_registry() {
+	setup_case missing-registry
+	make_stubs
+	run_sync --check --registry "$case_dir/missing-registry.json"
+	[ "$code" -ne 0 ] || fail "a missing registry passed"
+	expect_contains "$output" "$case_dir/missing-registry.json"
+	expect_contains "$output" "No such file"
+	expect_not_contains "$output" "non-empty"
+	printf 'ok: a missing registry fails with its file error, not an empty registry\n'
+}
+
 case_all() {
 	case_fresh
 	case_drift
@@ -535,6 +980,20 @@ case_all() {
 	case_literal_header
 	case_no_references
 	case_malformed
+	case_migrate_match
+	case_migrate_foreign
+	case_scope_invalid
+	case_project_apple
+	case_project_universal
+	case_project_drift
+	case_project_exclude
+	case_project_no_profiles
+	case_project_unmanaged
+	case_project_secret
+	case_project_installed
+	case_project_task
+	case_project_task_no_toolchain
+	case_missing_registry
 }
 
 case $case_name in
@@ -553,6 +1012,20 @@ env-check) case_env_check ;;
 literal-header) case_literal_header ;;
 no-references) case_no_references ;;
 malformed) case_malformed ;;
+migrate-match) case_migrate_match ;;
+migrate-foreign) case_migrate_foreign ;;
+scope-invalid) case_scope_invalid ;;
+project-apple) case_project_apple ;;
+project-universal) case_project_universal ;;
+project-drift) case_project_drift ;;
+project-exclude) case_project_exclude ;;
+project-no-profiles) case_project_no_profiles ;;
+project-unmanaged) case_project_unmanaged ;;
+project-secret) case_project_secret ;;
+project-installed) case_project_installed ;;
+project-task) case_project_task ;;
+project-task-no-toolchain) case_project_task_no_toolchain ;;
+missing-registry) case_missing_registry ;;
 all) case_all ;;
 *)
 	printf 'unknown case: %s\n' "$case_name" >&2
