@@ -1,4 +1,15 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>ranokay/factory"]
+  "extends": ["github>ranokay/factory"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Keep the OCR CLI version in step with the pinned OCR action, which the github-actions manager updates in the same group.",
+      "managerFilePatterns": ["/^\\.github/actions/ocr-review/action\\.yml$/"],
+      "matchStrings": ["\\n\\s+ocr_version: (?<currentValue>\\d+\\.\\d+\\.\\d+)\\n"],
+      "depNameTemplate": "alibaba/open-code-review",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    }
+  ]
 }

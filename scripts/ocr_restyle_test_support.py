@@ -19,12 +19,16 @@ restyle = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(restyle)
 
 
+BOT_ID = 41
+
+
 class FakeGitHub:
     def __init__(self):
         self.issue_comments = []
         self.review_comments = []
         self.compare = {"files": []}
         self.patches = []
+        self.deletes = []
         self.fail_compare = False
         self.faults = {}
         self.fault_lock = threading.Lock()
@@ -74,6 +78,21 @@ class FakeGitHub:
                     return
                 outer.reply(self, {"id": ident})
 
+            def do_DELETE(self):
+                path = urlparse(self.path).path
+                if outer.take_fault("DELETE", path) or not path.startswith(
+                    "/repos/o/r/issues/comments/"
+                ):
+                    outer.reply(self, {"message": "forced failure"}, 500)
+                    return
+                ident = int(path.rsplit("/", 1)[1])
+                outer.deletes.append(ident)
+                outer.issue_comments[:] = [
+                    comment for comment in outer.issue_comments if comment["id"] != ident
+                ]
+                self.send_response(204)
+                self.end_headers()
+
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -111,7 +130,12 @@ class FakeGitHub:
 
     def seed(self, summary_body, inline_body):
         self.issue_comments.append(
-            {"id": 1, "body": summary_body, "html_url": "https://example.test/issues/1"}
+            {
+                "id": 1,
+                "body": summary_body,
+                "html_url": "https://example.test/issues/1",
+                "user": {"id": BOT_ID},
+            }
         )
         self.review_comments.append(
             {

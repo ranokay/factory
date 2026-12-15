@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from ocr_restyle_test_support import (
+    BOT_ID,
     CHECKPOINT,
     CLEAN_CHECKPOINT,
     CLEAN_CHECKPOINT_2,
@@ -161,6 +162,56 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("::warning::", result.stdout)
         self.assertEqual(self.github.issue_comments[0]["body"], SUMMARY_BODY)
         self.assertEqual(self.github.review_comments[0]["body"], INLINE_BODY)
+
+    def add_continuations(self):
+        reason = "⚠️ GitHub could not post this as an inline comment: Line 40 is outside the diff"
+        body = (
+            "<!-- ocr-summary-part:1-1:1 -->\n**OpenCodeReview · Summary continued**\n\n---\n\n"
+            f"### 📄 `scripts/c.py` (L40-L40)\n\n{reason}\n\n"
+            "**A finding title**\n\nThe explanation names the failure and the line."
+        )
+        self.github.issue_comments.extend(
+            [
+                {"id": 3, "body": body, "user": {"id": BOT_ID}},
+                {"id": 4, "body": body, "user": {"id": BOT_ID + 1}},
+                {"id": 5, "body": body.replace("part:1-1:", "part:2-1:"), "user": {"id": BOT_ID}},
+            ]
+        )
+        self.github.review_comments.clear()
+        self.write(ocr_result([finding(path="scripts/c.py", start=40, end=40)]))
+
+    def test_this_runs_continuations_are_folded_in_and_deleted(self):
+        self.add_continuations()
+        result = self.run_cli(environment={"OCR_INLINE": "0", "OCR_SKIPPED": "0"})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("::warning::", result.stdout)
+        self.assertEqual(self.github.deletes, [3])
+        summary = self.github.issue_comments[0]["body"]
+        self.assertIn("Line 40 is outside the diff", summary)
+        self.assertEqual([comment["id"] for comment in self.github.issue_comments], [1, 4, 5])
+
+    def test_continuations_stay_when_the_rewrite_fails(self):
+        self.add_continuations()
+        self.github.fail("PATCH", "/repos/o/r/issues/comments/1")
+        result = self.run_cli(environment={"OCR_INLINE": "0", "OCR_SKIPPED": "0"})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("::warning::", result.stdout)
+        self.assertEqual(self.github.deletes, [])
+
+    def test_a_failed_continuation_delete_only_warns(self):
+        self.add_continuations()
+        self.github.fail("DELETE", "/repos/o/r/issues/comments/3")
+        result = self.run_cli(environment={"OCR_INLINE": "0", "OCR_SKIPPED": "0"})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("cannot delete continuation 3", result.stdout)
+        self.assertIn("## AI Review", self.github.issue_comments[0]["body"])
+
+    def test_missing_result_path_is_a_warning_noop(self):
+        self.write(ocr_result([finding()]))
+        result = self.run_cli(environment={"OCR_RESULT": ""})
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("OCR_RESULT is missing", result.stdout)
+        self.assertEqual(self.github.patches, [])
 
     def test_bad_json_is_a_noop(self):
         self.result_path.write_text("{not json")

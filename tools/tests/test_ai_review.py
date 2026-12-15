@@ -105,7 +105,7 @@ class AiReviewWorkflowTests(unittest.TestCase):
     def test_review_uses_high_signal_inputs(self):
         with_ = review_step(action("ocr-review"))["with"]
         expected = {
-            "ocr_version": "1.14.0",
+            "ocr_version": "1.14.13",
             "rule": "${{ steps.rule.outputs.path }}",
             "sticky_summary": "true",
             "incremental": "true",
@@ -327,11 +327,39 @@ class AiReviewWorkflowTests(unittest.TestCase):
         self.assertNotEqual(run_step(check, {"ZEN_KEY": ""}).returncode, 0)
         self.assertEqual(run_step(check, {"ZEN_KEY": "fixture"}).returncode, 0)
 
+    def test_report_step_finds_the_one_report_ocr_wrote(self):
+        steps = action_steps(action("ocr-review"))
+        names = [item.get("name") for item in steps]
+        self.assertLess(names.index("Review"), names.index("Locate review report"))
+        self.assertLess(names.index("Locate review report"), names.index("Require published review"))
+        locate = named_step(steps, "Locate review report")
+        self.assertEqual(locate["env"]["REPORT_ROOT"], "${{ runner.temp }}")
+        restyle = named_step(steps, "Restyle review comments")
+        self.assertEqual(restyle["env"]["OCR_RESULT"], "${{ steps.report.outputs.path }}")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output"
+            env = {"REPORT_ROOT": str(root), "GITHUB_OUTPUT": str(output)}
+            output.write_text("")
+            self.assertNotEqual(run_step(locate, env).returncode, 0)
+            first = root / "ocr-review.AAAA" / "ocr-result.json"
+            first.parent.mkdir()
+            first.write_text("{}")
+            result = run_step(locate, env)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(output.read_text(), f"path={first}\n")
+            second = root / "ocr-review.BBBB" / "ocr-result.json"
+            second.parent.mkdir()
+            second.write_text("{}")
+            output.write_text("")
+            self.assertNotEqual(run_step(locate, env).returncode, 0)
+            self.assertEqual(output.read_text(), "")
+
     def test_summary_check_does_not_fail_on_findings_that_could_not_be_inlined(self):
         check = named_step(action_steps(action("ocr-review")), "Require published review")
         self.assertEqual(check["env"]["SUMMARY"], "${{ steps.review.outputs.summary_comment_url }}")
         self.assertEqual(check["env"]["RANGE_REASON"], "${{ steps.review.outputs.range_reason }}")
-        self.assertEqual(check["env"]["RESULT_PATH"], "/tmp/ocr-result.json")  # nosec B108 -- the OCR action writes its result there
+        self.assertEqual(check["env"]["RESULT_PATH"], "${{ steps.report.outputs.path }}")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "result.json"
             env = {"SUMMARY": "https://example.test/comment", "RANGE_REASON": "", "RESULT_PATH": str(path)}

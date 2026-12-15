@@ -331,5 +331,27 @@ class FactoryPins(unittest.TestCase):
                 self.assertEqual(config["extends"], ["github>ranokay/factory"])
 
 
+class FactoryOcrVersion(unittest.TestCase):
+    def test_ocr_cli_version_moves_with_the_ocr_action(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            config = json.loads(PRESET.read_text())
+            own = json.loads((ROOT / "renovate.json").read_text())
+            config["customManagers"] = [
+                *config.get("customManagers", []),
+                *own["customManagers"],
+            ]
+            (fixture / "default.json").write_text(json.dumps(config))
+            action = fixture / ".github" / "actions" / "ocr-review" / "action.yml"
+            action.parent.mkdir(parents=True)
+            shutil.copy(ROOT / ".github" / "actions" / "ocr-review" / "action.yml", action)
+            deps = extract(fixture).get(".github/actions/ocr-review/action.yml", [])
+        ocr = [dep for dep in deps if dep.get("depName") == "alibaba/open-code-review"]
+        managers = {dep["_manager"]: dep for dep in ocr}
+        self.assertEqual(set(managers), {"github-actions", "regex"}, ocr)
+        pinned = managers["github-actions"]["currentValue"].removeprefix("v")
+        self.assertEqual(managers["regex"]["currentValue"], pinned)
+        self.assertEqual(managers["regex"]["datasource"], "github-releases")
+
 if __name__ == "__main__":
     unittest.main()

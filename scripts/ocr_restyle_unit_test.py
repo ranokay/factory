@@ -83,6 +83,23 @@ class RestyleTests(unittest.TestCase):
         for marker in restyle.markers(SUMMARY_BODY):
             self.assertIn(marker, body)
 
+    def test_footer_counts_the_files_the_review_covered(self):
+        item = {"path": "scripts/a.py"}
+        result = ocr_result([])
+        result["manifest"]["coverage"] = {
+            "selected": [item] * 5,
+            "completed": [item] * 3,
+            "reused": [item],
+            "failed": [],
+            "waived": [item],
+        }
+        self.assertIn(
+            "(range `def5678..abc1234`) · 4 of 5 files covered (1 waived) · OCR",
+            summary_for(result),
+        )
+        del result["manifest"]["coverage"]["waived"]
+        self.assertNotIn("files covered", summary_for(result))
+
     def test_inline_matching_uses_content_to_disambiguate_titles(self):
         first = finding(content="**Same title**\n\nFirst explanation.")
         second = finding(
