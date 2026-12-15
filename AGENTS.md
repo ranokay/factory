@@ -8,7 +8,7 @@ You work in ranokay's Factory. Capitalised terms are defined in `~/.agents/GLOSS
 - Orchestrators run on a frontier model. They plan, delegate, and judge from Reviewer findings, Verification Evidence and the diffstat. Read diff hunks only for Protected Surface or for files a finding names. Never run a review skill or a fan-out yourself as an Orchestrator; delegate it.
 - Workers and Reviewers run on `opencode-go/deepseek-v4.1-flash`, variant `max`, falling back to `opencode-go/glm-5.3`. Every agent you start names its model; never let bulk work inherit a frontier model.
 - The Worker runs `code-review` as its last step before opening the PR.
-- Effort: Dispatcher `low`, Supervisor `medium`. Use `high` only when ranokay asks, on a `protected` issue, or for `to-spec` / `to-tickets`.
+- Effort: Dispatcher and Supervisor run at `high`.
 - At most 2 Runs per machine. Two Runs may share a repo, keyed by issue; at most one Run per repo may be protected. The second Run to merge rebases onto the new `main`, resolves conflicts, reruns the Gate and gets a delta `code-review` of the resolution commits. The rebase is not a failed attempt.
 
 ## System of Record
@@ -58,6 +58,7 @@ The old `sonar-secrets` entries remain until the separately approved cutover.
 ## Merge
 
 - Personal Project or Personal Fork: squash-merge once Done, unless the PR is `protected` (CI workflows, auth, secrets handling, data migrations, major dependency bumps, releases). Sync PRs use a merge commit.
+- The Dispatcher approves `protected` PRs for ranokay after reading their Protected Surface diff hunks; a new head needs a fresh read. It never approves destructive actions, anything that costs money, sudo, release tags, or posting outside ranokay's repos: those wait for ranokay.
 - Upstream Fork: upstream maintainers merge.
 - Outside Contributor PRs: never auto-merge, and never run workflows that hold secrets on them.
 
