@@ -70,22 +70,42 @@ function runCap(input: ToolInput, output: string): Promise<CapResult> {
   })
 }
 
-async function capOutput(input: ToolInput, output: { output: string }): Promise<void> {
-  const result = await runCap(input, output.output)
-  output.output = result.output
-  if (result.warning) console.warn(result.warning)
-}
-
 type StringField = { read: () => string; write: (value: string) => void }
 
-function eventFields(event: unknown): { input: ToolInput; fields: StringField[] } {
-  const value = event as Record<string, unknown>
-  if (typeof value !== "object" || value === null) throw failedClosed()
+async function capFields(input: ToolInput, fields: StringField[]): Promise<void> {
+  for (const field of fields) {
+    const original = field.read()
+    const result = await runCap(input, original)
+    if (result.output !== original) field.write(result.output)
+    if (result.warning) console.warn(result.warning)
+  }
+}
+
+async function capOutput(input: ToolInput, output: { output: string }): Promise<void> {
+  await capFields(input, [{ read: () => output.output, write: (v) => (output.output = v) }])
+}
+
+function eventInput(value: Record<string, unknown>): ToolInput {
   const callID = typeof value.callID === "string" ? value.callID : value.id
   if (typeof value.tool !== "string" || typeof value.sessionID !== "string" || typeof callID !== "string") {
     throw failedClosed()
   }
-  const input = { tool: value.tool, sessionID: value.sessionID, callID }
+  return { tool: value.tool, sessionID: value.sessionID, callID }
+}
+
+// OpenCode 2.x also runs execute.after for a failed call, with `error` in place of `result`:
+// https://github.com/anomalyco/opencode/blob/e454d47935d3c641d99f97e70e3c74d54a9a204c/packages/core/src/tool.ts#L270-L276
+// A replaced error drops its metadata and cause, which can hold the raw text.
+function errorFields(value: Record<string, unknown>): StringField[] {
+  const error = value.error
+  if (typeof error !== "object" || error === null || !("message" in error) || typeof error.message !== "string") {
+    throw failedClosed()
+  }
+  const message = error.message
+  return [{ read: () => message, write: (v) => (value.error = { message: v }) }]
+}
+
+function resultFields(value: Record<string, unknown>): StringField[] {
   const result = value.result as { content?: unknown; output?: unknown } | undefined
   if (typeof result !== "object" || result === null) throw failedClosed()
   const fields: StringField[] = []
@@ -104,16 +124,19 @@ function eventFields(event: unknown): { input: ToolInput; fields: StringField[] 
       }
     }
   }
-  return { input, fields }
+  return fields
+}
+
+function eventFields(event: unknown): { input: ToolInput; fields: StringField[] } {
+  const value = event as Record<string, unknown>
+  if (typeof value !== "object" || value === null) throw failedClosed()
+  const input = eventInput(value)
+  return { input, fields: value.status === "error" ? errorFields(value) : resultFields(value) }
 }
 
 async function capEvent(event: unknown): Promise<void> {
   const { input, fields } = eventFields(event)
-  for (const field of fields) {
-    const result = await runCap(input, field.read())
-    field.write(result.output)
-    if (result.warning) console.warn(result.warning)
-  }
+  await capFields(input, fields)
 }
 
 export const FactoryOutputCapPlugin = async () => ({
