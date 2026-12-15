@@ -70,13 +70,20 @@ function runCap(input: ToolInput, output: string): Promise<CapResult> {
   })
 }
 
-async function capOutput(input: ToolInput, output: { output: string }): Promise<void> {
-  const result = await runCap(input, output.output)
-  output.output = result.output
-  if (result.warning) console.warn(result.warning)
+type StringField = { read: () => string; write: (value: string) => void }
+
+async function capFields(input: ToolInput, fields: StringField[]): Promise<void> {
+  for (const field of fields) {
+    const original = field.read()
+    const result = await runCap(input, original)
+    if (result.output !== original) field.write(result.output)
+    if (result.warning) console.warn(result.warning)
+  }
 }
 
-type StringField = { read: () => string; write: (value: string) => void }
+async function capOutput(input: ToolInput, output: { output: string }): Promise<void> {
+  await capFields(input, [{ read: () => output.output, write: (v) => (output.output = v) }])
+}
 
 function eventInput(value: Record<string, unknown>): ToolInput {
   const callID = typeof value.callID === "string" ? value.callID : value.id
@@ -90,8 +97,10 @@ function eventInput(value: Record<string, unknown>): ToolInput {
 // https://github.com/anomalyco/opencode/blob/e454d47935d3c641d99f97e70e3c74d54a9a204c/packages/core/src/tool.ts#L270-L276
 // A replaced error drops its metadata and cause, which can hold the raw text.
 function errorFields(value: Record<string, unknown>): StringField[] {
-  const error = value.error as { message?: unknown } | undefined
-  if (typeof error !== "object" || error === null || typeof error.message !== "string") throw failedClosed()
+  const error = value.error
+  if (typeof error !== "object" || error === null || !("message" in error) || typeof error.message !== "string") {
+    throw failedClosed()
+  }
   const message = error.message
   return [{ read: () => message, write: (v) => (value.error = { message: v }) }]
 }
@@ -127,12 +136,7 @@ function eventFields(event: unknown): { input: ToolInput; fields: StringField[] 
 
 async function capEvent(event: unknown): Promise<void> {
   const { input, fields } = eventFields(event)
-  for (const field of fields) {
-    const original = field.read()
-    const result = await runCap(input, original)
-    if (result.output !== original) field.write(result.output)
-    if (result.warning) console.warn(result.warning)
-  }
+  await capFields(input, fields)
 }
 
 export const FactoryOutputCapPlugin = async () => ({
