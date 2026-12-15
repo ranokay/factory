@@ -33,17 +33,21 @@ async function hookFor(): Promise<(input: unknown, output: { title: string; outp
   return plugin["tool.execute.after"]
 }
 
-async function setupHook() {
-  const hooks: Array<(event: unknown) => Promise<void>> = []
-  await plugin.setup({
+type SetupContext = Parameters<typeof plugin.setup>[0]
+type AfterHook = Parameters<NonNullable<SetupContext["tool"]>["hook"]>[1]
+
+async function setupHook(): Promise<AfterHook> {
+  const hooks: AfterHook[] = []
+  const context: SetupContext = {
     tool: {
-      hook: async (name: string, callback: (event: unknown) => Promise<void>) => {
+      hook: async (name, callback) => {
         assert.equal(name, "execute.after")
         hooks.push(callback)
         return undefined
       },
     },
-  } as never)
+  }
+  await plugin.setup(context)
   assert.equal(hooks.length, 1)
   return hooks[0]
 }
