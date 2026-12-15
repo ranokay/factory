@@ -33,19 +33,19 @@ async function hookFor(): Promise<(input: unknown, output: { title: string; outp
   return plugin["tool.execute.after"]
 }
 
-async function setupHook(): Promise<(event: unknown) => Promise<void>> {
-  let hook: ((event: unknown) => Promise<void>) | undefined
+async function setupHook() {
+  const hooks: Array<(event: unknown) => Promise<void>> = []
   await plugin.setup({
     tool: {
       hook: async (name: string, callback: (event: unknown) => Promise<void>) => {
         assert.equal(name, "execute.after")
-        hook = callback
+        hooks.push(callback)
         return undefined
       },
     },
   } as never)
-  assert.ok(hook)
-  return hook
+  assert.equal(hooks.length, 1)
+  return hooks[0]
 }
 
 test("the plugin runs the shared output_cap entry point and replaces output.output", async () => {
