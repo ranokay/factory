@@ -40,10 +40,10 @@ async function setupHook(): Promise<AfterHook> {
   const hooks: AfterHook[] = []
   const context: SetupContext = {
     tool: {
-      hook: async (name, callback) => {
+      hook: (name, callback) => {
         assert.equal(name, "execute.after")
         hooks.push(callback)
-        return undefined
+        return Promise.resolve(undefined)
       },
     },
   }
