@@ -765,9 +765,10 @@ def coverage_of(result: dict[str, Any]) -> dict[str, list[dict[str, Any]]] | Non
 def covered_count(coverage: dict[str, list[dict[str, Any]]]) -> str:
     covered = len(coverage["completed"]) + len(coverage["reused"])
     text = f"{covered} of {len(coverage['selected'])} files covered"
-    if coverage["waived"]:
-        text += f" ({len(coverage['waived'])} waived)"
-    return text
+    notes = [
+        f"{len(coverage[key])} {key}" for key in ("failed", "waived") if coverage[key]
+    ]
+    return text + (f" ({', '.join(notes)})" if notes else "")
 
 
 def warnings_section(result: dict[str, Any]) -> str:

@@ -86,6 +86,9 @@ class FakeGitHub:
                     outer.reply(self, {"message": "forced failure"}, 500)
                     return
                 ident = int(path.rsplit("/", 1)[1])
+                if ident not in {comment["id"] for comment in outer.issue_comments}:
+                    outer.reply(self, {"message": "Not Found"}, 404)
+                    return
                 outer.deletes.append(ident)
                 outer.issue_comments[:] = [
                     comment for comment in outer.issue_comments if comment["id"] != ident

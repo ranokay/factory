@@ -97,6 +97,8 @@ class RestyleTests(unittest.TestCase):
             "(range `def5678..abc1234`) · 4 of 5 files covered (1 waived) · OCR",
             summary_for(result),
         )
+        result["manifest"]["coverage"]["failed"] = [item]
+        self.assertIn("4 of 5 files covered (1 failed, 1 waived) · OCR", summary_for(result))
         del result["manifest"]["coverage"]["waived"]
         self.assertNotIn("files covered", summary_for(result))
 
