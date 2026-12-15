@@ -33,6 +33,21 @@ async function hookFor(): Promise<(input: unknown, output: { title: string; outp
   return plugin["tool.execute.after"]
 }
 
+async function setupHook(): Promise<(event: unknown) => Promise<void>> {
+  let hook: ((event: unknown) => Promise<void>) | undefined
+  await plugin.setup({
+    tool: {
+      hook: async (name: string, callback: (event: unknown) => Promise<void>) => {
+        assert.equal(name, "execute.after")
+        hook = callback
+        return undefined
+      },
+    },
+  } as never)
+  assert.ok(hook)
+  return hook
+}
+
 test("the plugin runs the shared output_cap entry point and replaces output.output", async () => {
   await withRunner({ output: "CAPPED" }, async (home) => {
     const hook = await hookFor()
@@ -73,16 +88,7 @@ test("a malformed runner reply fails closed", async () => {
 
 test("the OpenCode 2.x setup hook caps each result field once and leaves the event otherwise alone", async () => {
   await withRunner({ output: "CAPPED" }, async (home) => {
-    let hook: ((event: unknown) => Promise<void>) | undefined
-    await plugin.setup({
-      tool: {
-        hook: async (name: string, callback: (event: unknown) => Promise<void>) => {
-          assert.equal(name, "execute.after")
-          hook = callback
-          return undefined
-        },
-      },
-    } as never)
+    const hook = await setupHook()
     const event = {
       tool: "read",
       sessionID: "s2",
@@ -93,7 +99,7 @@ test("the OpenCode 2.x setup hook caps each result field once and leaves the eve
         metadata: { truncated: false },
       },
     }
-    await hook?.(event)
+    await hook(event)
     assert.equal((event.result.output as { content: string }).content, "CAPPED")
     assert.equal(event.result.content[0].text, "CAPPED")
     assert.deepEqual(event.result.metadata, { truncated: false })
@@ -104,15 +110,34 @@ test("the OpenCode 2.x setup hook caps each result field once and leaves the eve
 
 test("the OpenCode 2.x setup hook fails closed when the event has no result", async () => {
   await withRunner({ output: "CAPPED" }, async () => {
-    let hook: ((event: unknown) => Promise<void>) | undefined
-    await plugin.setup({
-      tool: {
-        hook: async (_name: string, callback: (event: unknown) => Promise<void>) => {
-          hook = callback
-          return undefined
-        },
-      },
-    } as never)
-    await assert.rejects(hook?.({ tool: "read", sessionID: "s", callID: "c" }) ?? Promise.resolve(), /failed closed/)
+    const hook = await setupHook()
+    await assert.rejects(hook({ tool: "read", sessionID: "s", callID: "c" }), /failed closed/)
+  })
+})
+
+test("the OpenCode 2.x setup hook passes a failed call's clean error through untouched", async () => {
+  await withRunner({ output: "File not found: /x" }, async (home) => {
+    const hook = await setupHook()
+    const error = { message: "File not found: /x", metadata: { path: "/x" } }
+    const event = { tool: "read", sessionID: "s3", id: "c3", status: "error", error }
+    await hook(event)
+    assert.equal(event.error, error)
+    const sent = JSON.parse(readFileSync(join(home, "capture.json"), "utf8"))
+    assert.deepEqual(sent, { sessionID: "s3", callID: "c3", tool: "read", output: "File not found: /x" })
+  })
+})
+
+test("the OpenCode 2.x setup hook replaces a failed call's guarded error and drops its metadata", async () => {
+  await withRunner({ output: "Factory output guard: generic-api-key" }, async () => {
+    const hook = await setupHook()
+    const event = {
+      tool: "bash",
+      sessionID: "s4",
+      id: "c4",
+      status: "error",
+      error: { message: "raw secret in a failure", metadata: { stderr: "raw secret in a failure" } },
+    }
+    await hook(event)
+    assert.deepEqual(event.error, { message: "Factory output guard: generic-api-key" })
   })
 })
