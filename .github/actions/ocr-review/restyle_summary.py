@@ -14,7 +14,7 @@ TITLE_LIMIT = 110
 
 # OCR's marker formats must survive verbatim; see buildRunTags and
 # buildCheckpointMarker in
-# https://github.com/alibaba/open-code-review/blob/d29ca2044a42ea297a7fa93692d0f5ac8f38d84e/scripts/github-actions/post-review-comments.js
+# https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/scripts/github-actions/post-review-comments.js
 MARKER = re.compile(r"<!--\s*ocr-[^<>]*?-->")
 MERMAID = re.compile(r"```mermaid\s*\n(.*?)```", re.DOTALL)
 LONG_REASON = re.compile(r"⚠️ GitHub could not post this as an inline comment: ([^\n]+)")
@@ -33,6 +33,7 @@ CATEGORIES = frozenset(
         "other",
     )
 )
+COVERAGE_KEYS = ("selected", "completed", "reused", "failed", "waived")
 SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 PRIORITY = {4: "🔴 P0", 3: "🟠 P1", 2: "🟡 P2", 1: "⚪ P3"}
 
@@ -599,7 +600,9 @@ def warning_block(warnings: Iterable[Any]) -> str:
     )
 
 
-def footer(meta: dict[str, str]) -> str:
+def footer(
+    meta: dict[str, str], coverage: dict[str, list[dict[str, Any]]] | None = None
+) -> str:
     head = (meta.get("head") or meta.get("to") or "")[:7]
     start = (meta.get("from") or "")[:7]
     end = (meta.get("to") or meta.get("head") or "")[:7]
@@ -609,6 +612,8 @@ def footer(meta: dict[str, str]) -> str:
         if start and end:
             reviewed += f" (range `{start}..{end}`)"
         bits.append(reviewed)
+    if coverage and coverage["selected"]:
+        bits.append(covered_count(coverage))
     version = str(meta.get("version") or "").lstrip("v")
     if version:
         bits.append(f"OCR {version}")
@@ -740,6 +745,32 @@ def diagram_section(carriers: Iterable[dict[str, Any]]) -> str:
     return f"<details><summary>Diagram</summary>\n\n{inner}\n\n</details>"
 
 
+def coverage_of(result: dict[str, Any]) -> dict[str, list[dict[str, Any]]] | None:
+    # OCR now heads its own summary with the review's file coverage, which this
+    # rewrite replaces, so the footer carries the count instead. See
+    # formatReviewCoverage in
+    # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/scripts/github-actions/post-review-comments.js
+    manifest = result.get("manifest") if isinstance(result.get("manifest"), dict) else {}
+    coverage = manifest.get("coverage")
+    if not isinstance(coverage, dict) or not all(
+        isinstance(coverage.get(key), list) for key in COVERAGE_KEYS
+    ):
+        return None
+    return {
+        key: [item for item in coverage[key] if isinstance(item, dict)]
+        for key in COVERAGE_KEYS
+    }
+
+
+def covered_count(coverage: dict[str, list[dict[str, Any]]]) -> str:
+    covered = len(coverage["completed"]) + len(coverage["reused"])
+    text = f"{covered} of {len(coverage['selected'])} files covered"
+    notes = [
+        f"{len(coverage[key])} {key}" for key in ("failed", "waived") if coverage[key]
+    ]
+    return text + (f" ({', '.join(notes)})" if notes else "")
+
+
 def warnings_section(result: dict[str, Any]) -> str:
     warnings = result.get("warnings")
     if not isinstance(warnings, list):
@@ -757,6 +788,7 @@ def rewrite_summary(
     carried: list[dict[str, Any]] | None = None,
     coordinates: dict[str, Coordinates] | None = None,
     problems: list[str] | None = None,
+    continued: str = "",
 ) -> str:
     marks = [mark for mark in markers(body) if not ROUTED_ANY.match(mark)]
     raw_comments = list(result.get("comments") or [])
@@ -764,7 +796,7 @@ def rewrite_summary(
     rating = score(raw_comments)
     text = status_line(result, len(carriers))
     inline, routed, failed, skipped = partition_comments(
-        body, raw_comments, links, policy
+        body + continued, raw_comments, links, policy
     )
     if carried is None:
         try:
@@ -797,7 +829,7 @@ def rewrite_summary(
         failed_details(failed),
         diagram_section(carriers),
         warnings_section(result),
-        footer(meta),
+        footer(meta, coverage_of(result)),
     ):
         if section:
             blocks.append(section)

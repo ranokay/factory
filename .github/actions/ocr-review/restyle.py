@@ -241,6 +241,9 @@ class GitHub:
         path = "issues" if kind == "issue" else "pulls"
         self.request("PATCH", f"/repos/{repo}/{path}/comments/{identifier}", {"body": body})
 
+    def delete(self, repo: str, identifier: Any) -> None:
+        self.request("DELETE", f"/repos/{repo}/issues/comments/{identifier}")
+
 
 def checkpoint_run(body: str) -> str:
     found = CHECKPOINT.findall(body)
@@ -275,7 +278,7 @@ def find_summary(
             continue
         # A clean run posts no findings, so OCR omits the per-run tag and only
         # the checkpoint carries its run id; see the zero-comment exit in
-        # https://github.com/alibaba/open-code-review/blob/d29ca2044a42ea297a7fa93692d0f5ac8f38d84e/scripts/github-actions/post-review-comments.js
+        # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/scripts/github-actions/post-review-comments.js
         # Any comment can quote the marker, so a corrupt checkpoint on a
         # foreign comment means "not ours"; if nothing else matches, the count
         # is named in the error instead of passing silently.
@@ -298,6 +301,34 @@ def find_summary(
             f"({malformed} malformed candidate(s) ignored)"
         )
     raise RewriteError("no sticky summary comment for this run")
+
+
+def find_continuations(
+    github: GitHub, repo: str, pr: Any, run_id: str, attempt: str, author: Any
+) -> list[dict[str, Any]]:
+    # A summary over GitHub's comment limit spills into continuation comments
+    # that the primary links to. The rewrite replaces that link and renders
+    # every finding itself, so this run's continuations would be stale copies.
+    # See CONTINUATION_MARKER and summaryPages in
+    # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/scripts/github-actions/post-review-comments.js
+    prefix = f"<!-- ocr-summary-part:{run_id}-{attempt}:"
+    return [
+        comment
+        for comment in github.paginate(f"/repos/{repo}/issues/{pr}/comments")
+        if str(comment.get("body") or "").startswith(prefix)
+        and author is not None
+        and (comment.get("user") or {}).get("id") == author
+    ]
+
+
+def delete_continuations(
+    github: GitHub, repo: str, continuations: list[dict[str, Any]]
+) -> None:
+    for comment in continuations:
+        try:
+            github.delete(repo, comment.get("id"))
+        except RewriteError as error:
+            warn(f"OCR restyle: cannot delete continuation {comment.get('id')}: {error}")
 
 
 def find_inline(
@@ -565,9 +596,10 @@ def main(argv: list[str] | None = None) -> int:
             raise RewriteError("run id or attempt is not numeric")
         carried = load_carried(args.carried or os.environ.get("OCR_CARRIED", ""))
 
-        result = load_result(
-            args.result or os.environ.get("OCR_RESULT", "/tmp/ocr-result.json")
-        )
+        result_path = args.result or os.environ.get("OCR_RESULT", "")
+        if not result_path:
+            raise RewriteError("OCR_RESULT is missing")
+        result = load_result(result_path)
         range_reason = args.range_reason or os.environ.get("OCR_RANGE_REASON", "")
         if not range_reason:
             raise RewriteError("OCR_RANGE_REASON is missing")
@@ -591,6 +623,14 @@ def main(argv: list[str] | None = None) -> int:
             coordinates_for(github, repo, carried, meta["to"]) if carried else {}
         )
         summary = find_summary(github, repo, pr, str(run_id), str(attempt))
+        continuations = find_continuations(
+            github,
+            repo,
+            pr,
+            str(run_id),
+            str(attempt),
+            (summary.get("user") or {}).get("id"),
+        )
         posted = find_inline(github, repo, pr, str(run_id), str(attempt))
         links, pairs = match_inline(result, posted)
         expected: dict[str, int] = {}
@@ -610,6 +650,9 @@ def main(argv: list[str] | None = None) -> int:
             carried=carried,
             coordinates=coordinates,
             problems=problems,
+            continued="".join(
+                "\n\n" + str(item.get("body") or "") for item in continuations
+            ),
         )
         for problem in problems:
             warn(f"OCR restyle: {problem}")
@@ -626,6 +669,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         apply(github, repo, restore, summary_body, inline_bodies)
         written = True
+        delete_continuations(github, repo, continuations)
         print(
             f"OCR restyle: updated the summary and {len(inline_bodies)} inline comment(s)"
         )

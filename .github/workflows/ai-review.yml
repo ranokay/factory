@@ -16,7 +16,7 @@ jobs:
     permissions:
       # resolve_outdated resolves outdated bot threads, which GitHub gates on
       # repository write access rather than the pull-requests scope. See
-      # https://github.com/alibaba/open-code-review/blob/d29ca2044a42ea297a7fa93692d0f5ac8f38d84e/action.yml
+      # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/action.yml
       contents: write
       issues: read
       pull-requests: write

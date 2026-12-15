@@ -82,7 +82,7 @@ runs:
             // The PR body changes when evidence is attached, and OCR
             // fingerprints this input; leave the body out so the checkpoint
             // survives that edit. See OCR_FP_BACKGROUND in
-            // https://github.com/alibaba/open-code-review/blob/d29ca2044a42ea297a7fa93692d0f5ac8f38d84e/action.yml
+            // https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/action.yml
             if (!background) background = `PR: ${pr.title}`;
             for (const issue of pr.closingIssuesReferences.nodes) {
               background += `\n\nIssue ${issue.url}: ${issue.title}\n${issue.body || ''}`;
@@ -94,7 +94,7 @@ runs:
       # OCR rewrites the sticky summary wholesale, so the previous run's
       # routed-findings marker has to be read before the Review step replaces
       # it. See the checkpoint carry in
-      # https://github.com/alibaba/open-code-review/blob/d29ca2044a42ea297a7fa93692d0f5ac8f38d84e/scripts/github-actions/post-review-comments.js
+      # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/scripts/github-actions/post-review-comments.js
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
@@ -111,9 +111,9 @@ runs:
         exit 0
     - name: Review
       id: review
-      uses: alibaba/open-code-review@d29ca2044a42ea297a7fa93692d0f5ac8f38d84e # v1.14.0
+      uses: alibaba/open-code-review@d15d02ffda8f4319406af310d9fec1a2b32eedda # v1.14.13
       with:
-        ocr_version: 1.14.0
+        ocr_version: 1.14.13
         llm_url: https://opencode.ai/inference/openai/v1
         llm_model: deepseek-v4.1-flash
         llm_use_anthropic: 'false'
@@ -122,13 +122,13 @@ runs:
         # A per-run value here changes the checkpoint fingerprint, so the
         # session stays stable across a PR's pushes. See OCR_FP_LLM_EXTRA_HEADERS
         # in
-        # https://github.com/alibaba/open-code-review/blob/d29ca2044a42ea297a7fa93692d0f5ac8f38d84e/action.yml
+        # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/action.yml
         llm_extra_headers: x-opencode-session=ses-${{ github.repository_id }}-${{ github.event.pull_request.number }}
         background: ${{ steps.context.outputs.background }}
         # OCR resolves a rule file's nested REVIEW.md against the JSON's
         # directory and rejects a bare filename as escaping the repo root, so
-        # pass the workspace-qualified path. See tryReadRuleFile in
-        # https://github.com/alibaba/open-code-review/blob/d29ca2044a42ea297a7fa93692d0f5ac8f38d84e/internal/config/rules/system_rules.go
+        # pass the workspace-qualified path. See readRuleReference in
+        # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/internal/config/rules/system_rules.go
         rule: ${{ steps.rule.outputs.path }}
         sticky_summary: 'true'
         incremental: 'true'
@@ -139,19 +139,36 @@ runs:
         effort: ${{ inputs.effort }}
         # The checkpoint travels in the sticky summary comment, not in
         # uploaded artifacts. See the checkpoint outputs in
-        # https://github.com/alibaba/open-code-review/blob/d29ca2044a42ea297a7fa93692d0f5ac8f38d84e/action.yml
+        # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/action.yml
         upload_artifacts: 'false'
+    - name: Locate review report
+      id: report
+      # OCR writes its report to a fresh directory under the runner's temp
+      # directory and does not expose that path as an output. See the
+      # report_dir step output in
+      # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/action.yml
+      shell: bash
+      env:
+        REPORT_ROOT: ${{ runner.temp }}
+      run: |
+        shopt -s nullglob
+        reports=("$REPORT_ROOT"/ocr-review.*/ocr-result.json)
+        if [ "${#reports[@]}" -ne 1 ]; then
+          echo "::error::Expected one OCR report under $REPORT_ROOT, found ${#reports[@]}"
+          exit 1
+        fi
+        echo "path=${reports[0]}" >> "$GITHUB_OUTPUT"
     - name: Require published review
       shell: bash
       env:
         SUMMARY: ${{ steps.review.outputs.summary_comment_url }}
         RANGE_REASON: ${{ steps.review.outputs.range_reason }}
-        RESULT_PATH: /tmp/ocr-result.json
+        RESULT_PATH: ${{ steps.report.outputs.path }}
       run: |
         # A same-head rerun reviews an empty range and deliberately leaves the
         # existing summary in place, so it publishes no new URL. See the
         # range_reason output in
-        # https://github.com/alibaba/open-code-review/blob/d29ca2044a42ea297a7fa93692d0f5ac8f38d84e/action.yml
+        # https://github.com/alibaba/open-code-review/blob/d15d02ffda8f4319406af310d9fec1a2b32eedda/action.yml
         if [ -z "$SUMMARY" ] && [ "$RANGE_REASON" != "same_head_noop" ]; then
           echo '::error::Review summary publication failed'
           exit 1
@@ -173,7 +190,7 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
-        OCR_RESULT: /tmp/ocr-result.json
+        OCR_RESULT: ${{ steps.report.outputs.path }}
         OCR_RANGE_REASON: ${{ steps.review.outputs.range_reason }}
         OCR_RANGE_FROM: ${{ steps.review.outputs.range_from }}
         OCR_RANGE_TO: ${{ steps.review.outputs.range_to }}
